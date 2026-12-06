@@ -7,7 +7,7 @@ Two agents with opposed belief corpora debate every cycle.
 - axiom-challenger: believes behavior > records, identity is functional, uncertainty = refusal
 
 Debate protocol (each 6h cycle):
-  1. Challenger hypothesises counters to VPS's 3 highest-confidence evolution beliefs
+  1. Challenger attacks VPS's 3 highest-confidence evolution beliefs (adversarial attack prompt)
   2. VPS challenges challenger's 3 highest-confidence evolution beliefs
   3. Winning arguments strengthen the victor; losing arguments weaken the loser
   4. Beliefs surviving 10+ rounds with >60% win rate are marked hardened
@@ -24,11 +24,12 @@ Run from axiom_evolve.py or standalone:
 
 import json
 import logging
-import os
 import sys
 import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
+
+from axiom.epistemic.belief import Belief, Provenance
 
 log = logging.getLogger("axiom_debate")
 
@@ -184,7 +185,7 @@ def run_debate_round(vps_agent, challenger_agent, ledger=None) -> dict:
     """
     results = {"vps_wins": 0, "challenger_wins": 0, "draws": 0, "details": []}
 
-    # Round A: challenger attacks VPS's top beliefs
+    # Round A: challenger attacks VPS's top beliefs using adversarial attack prompt
     vps_targets = _beliefs_for_debate(vps_agent, 3)
     challenger_corpus = "\n".join(
         f"- [{b.confidence:.0%}] {b.content}"
@@ -192,8 +193,8 @@ def run_debate_round(vps_agent, challenger_agent, ledger=None) -> dict:
     )
 
     for belief in vps_targets:
-        counter = challenger_agent.evolution.hypothesise(belief.content[:80])
-        if counter and counter.confidence >= 0.70:
+        counter = challenger_agent.evolution.attack(belief.content, challenger_corpus)
+        if counter and counter.confidence >= 0.60:
             # Challenger landed a hit
             delta = -0.08
             belief.confidence = max(0.0, belief.confidence + delta)
@@ -240,15 +241,17 @@ def run_debate_round(vps_agent, challenger_agent, ledger=None) -> dict:
             log.info("[debate-A] VPS survives: belief strengthened to %.2f: %s",
                      belief.confidence, belief.content[:60])
 
-    # Round B: VPS attacks challenger's top beliefs
+    # Round B: VPS challenges challenger's top beliefs using VPS's corpus as evidence
     challenger_targets = _beliefs_for_debate(challenger_agent, 3)
-    vps_obs = "\n".join(
+    # Use VPS beliefs as "real world evidence" that the challenger's beliefs must survive
+    vps_evidence = "\n".join(
         f"- [{b.confidence:.0%}] {b.content}"
-        for b in vps_agent.memory.all(min_confidence=0.6)[-6:]
-    )
+        for b in vps_agent.memory.all(min_confidence=0.65)
+        if b.provenance and b.provenance[0].source in ("evolution", "seed", "dialectic")
+    )[-2000:]  # cap length
 
     for belief in challenger_targets:
-        delta = vps_agent.evolution.challenge(belief, vps_obs)
+        delta = vps_agent.evolution.challenge(belief, vps_evidence)
         belief.confidence = max(0.0, min(1.0, belief.confidence + delta))
         challenger_agent.memory.store(belief)
         if delta < -0.03:
@@ -277,56 +280,60 @@ def run_debate_round(vps_agent, challenger_agent, ledger=None) -> dict:
     return results
 
 
-def detect_contradiction(agent, new_belief) -> dict | None:
+def detect_contradiction(agent, new_belief, extra_candidates=None) -> dict | None:
     """
-    Check whether new_belief genuinely contradicts any existing high-confidence belief.
-    If so, store the pair and return it. Returns None if no contradiction found.
+    Check whether new_belief is in genuine tension with any existing high-confidence belief.
+    Checks top 5 candidates. Also checks against extra_candidates (e.g. challenger seeds).
+    Returns the first confirmed pair, or None.
     """
-    candidates = [
+    corpus_candidates = [
         b for b in agent.memory.all(min_confidence=0.50)
         if b.id != new_belief.id and b.provenance
-        and b.provenance[0].source in ("evolution", "seed", "challenger")
+        and b.provenance[0].source in ("evolution", "seed", "challenger", "dialectic")
     ]
-    if not candidates:
+    all_candidates = corpus_candidates + (extra_candidates or [])
+    if not all_candidates:
         return None
 
-    # Check new belief against the most different-sounding high-confidence belief
-    # (heuristic: pick the one whose content shares fewest words)
+    # Prefer candidates whose content overlaps semantically (share key words)
     new_words = set(new_belief.content.lower().split())
-    candidates.sort(key=lambda b: len(new_words & set(b.content.lower().split())), reverse=True)
-    target = candidates[0]
+    all_candidates.sort(key=lambda b: len(new_words & set(b.content.lower().split())), reverse=True)
+    # Check top 5 to find genuine tension
+    to_check = all_candidates[:5]
 
-    prompt = f"""Two AI agent beliefs:
-
-Belief A: {new_belief.content}
-Belief B: {target.content}
-
-Do these beliefs GENUINELY contradict each other — meaning they cannot both be true at the same time?
-Superficial difference is NOT contradiction. Only mark yes if there is real logical tension.
-
-Respond in EXACTLY this format:
-CONTRADICTS: yes | no
-REASON: <one sentence>"""
-
-    raw = _groq70b(prompt, max_tokens=100)
-    if "CONTRADICTS: yes" in raw:
-        pair = {
-            "id": f"{new_belief.id}-{target.id}",
-            "belief_a_id": new_belief.id,
-            "belief_a": new_belief.content,
-            "belief_b_id": target.id,
-            "belief_b": target.content,
-            "detected_at": datetime.now(timezone.utc).isoformat(),
-            "resolved": False,
-            "resolution": None,
-        }
-        pairs = _load_dialectic()
-        if not any(p["id"] == pair["id"] for p in pairs):
-            pairs.append(pair)
-            _save_dialectic(pairs)
-            log.info("[dialectic] Contradiction preserved: '%s' vs '%s'",
-                     new_belief.content[:50], target.content[:50])
-        return pair
+    for target in to_check:
+        prompt = (
+            "Two AI agent beliefs:\n\n"
+            "Belief A: " + new_belief.content + "\n"
+            "Belief B: " + target.content + "\n\n"
+            "Is there GENUINE philosophical tension between these beliefs — do they pull in "
+            "meaningfully different directions on the same question, even if both could be "
+            "partially true in different contexts?\n"
+            "Superficial difference in emphasis does NOT count. "
+            "Only mark yes if acting on A would likely conflict with acting on B.\n\n"
+            "Respond in EXACTLY this format:\n"
+            "CONTRADICTS: yes | no\n"
+            "REASON: <one sentence>"
+        )
+        raw = _groq70b(prompt, max_tokens=100)
+        if "CONTRADICTS: yes" in raw:
+            pair = {
+                "id": f"{new_belief.id}-{target.id}",
+                "belief_a_id": new_belief.id,
+                "belief_a": new_belief.content,
+                "belief_b_id": target.id,
+                "belief_b": target.content,
+                "detected_at": datetime.now(timezone.utc).isoformat(),
+                "resolved": False,
+                "resolution": None,
+            }
+            pairs = _load_dialectic()
+            if not any(p["id"] == pair["id"] for p in pairs):
+                pairs.append(pair)
+                _save_dialectic(pairs)
+                log.info("[dialectic] Contradiction preserved: '%s' vs '%s'",
+                         new_belief.content[:50], target.content[:50])
+            return pair
     return None
 
 

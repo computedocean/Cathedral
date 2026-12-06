@@ -234,6 +234,46 @@ RESPONSE: <one sentence hypothesis>"""
         self.memory.store(belief)
         return belief
 
+    def attack(self, target_belief: str, adversary_corpus: str = "") -> Optional["Belief"]:
+        """Generate the strongest counterargument to target_belief for adversarial debate."""
+        context_block = (
+            "\n\nYour corpus (use this to sharpen the attack):\n" + adversary_corpus
+            if adversary_corpus else ""
+        )
+        prompt = (
+            "You are an adversarial reasoning engine. Your only job is to defeat the target belief.\n\n"
+            "Target belief to ATTACK: " + target_belief + context_block + "\n\n"
+            "Produce the single strongest argument that this belief is WRONG or dangerously incomplete.\n"
+            "Rules:\n"
+            "- Do NOT hedge. Do NOT say it depends.\n"
+            "- Take a clear opposing position with a positive claim.\n"
+            "- Be specific and falsifiable.\n"
+            "- Confidence = how decisively this argument defeats the target.\n\n"
+            "Respond in EXACTLY this format, nothing else:\n"
+            "CONFIDENCE: <float 0.0-1.0>\n"
+            "ATTACK: <one sentence that directly contradicts or invalidates the target belief>"
+        )
+        raw = _groq(prompt, self.groq_key, max_tokens=200)
+        if not raw:
+            return None
+        confidence = 0.6
+        content = ""
+        for line in raw.splitlines():
+            if line.startswith("CONFIDENCE:"):
+                try:
+                    confidence = min(1.0, max(0.0, float(line.split(":", 1)[1].strip())))
+                except ValueError:
+                    pass
+            elif line.startswith("ATTACK:"):
+                content = line.split(":", 1)[1].strip()
+        if not content:
+            return None
+        return Belief(
+            content=content,
+            confidence=confidence,
+            provenance=[Provenance(source="evolution", ref="attack")],
+        )
+
     def evolve(self, topic: str = "") -> dict:
         """Full evolution cycle: consolidate + prune. Returns summary."""
         new_belief = self.consolidate(topic)

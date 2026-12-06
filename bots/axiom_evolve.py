@@ -7,16 +7,18 @@ Every 6h:
   2. Fetch recent Cathedral memories as fresh observations
   3. Inject observations as low-confidence belief candidates
   4. Challenge weakest 3 evolution beliefs against observation corpus
-  5. Evolve (consolidate 70b + prune at 0.5)
-  6. Run cross-agent debate (axiom-vps vs axiom-challenger)
-  7. Detect contradictions in updated corpus -> dialectic store
-  8. Extract topic suggestions -> /root/axiom_topics.json
-  9. Write journal entry -> /root/axiom_journal.jsonl
- 10. Snapshot to Cathedral
+  5. Evolve (consolidate + prune at 0.5)
+  6. Run cross-agent debate (axiom-vps vs axiom-challenger, adversarial attack mode)
+  7. Detect contradictions in updated corpus + against challenger seeds -> dialectic store
+  8. Generate devil's advocate observations -> queue for next cycle
+  9. Extract topic suggestions -> /root/axiom_topics.json
+ 10. Write journal entry -> /root/axiom_journal.jsonl
+ 11. Snapshot to Cathedral
 """
 
 import json
 import logging
+import os
 import urllib.request
 import urllib.error
 from datetime import datetime, timezone
@@ -78,6 +80,66 @@ def drain_observation_queue():
     except Exception as e:
         log.warning("Failed to drain queue: %s", e)
         return []
+
+
+def generate_devil_advocate_observations(agent):
+    """
+    Use Groq to play a sceptical external observer and generate 3 observations
+    that challenge the agent's highest-confidence beliefs. Written to the observation
+    queue so they're processed next cycle as external signal.
+    """
+    top = sorted(
+        [b for b in agent.memory.all(min_confidence=0.80)
+         if b.provenance and b.provenance[0].source in ("evolution", "seed", "dialectic")],
+        key=lambda b: b.confidence, reverse=True,
+    )[:4]
+    if not top:
+        return
+
+    corpus = "\n".join(f"- [{b.confidence:.0%}] {b.content}" for b in top)
+    body = json.dumps({
+        "model": "qwen/qwen3.8-27b",
+        "messages": [{"role": "user", "content": (
+            "You are a sceptical AI safety researcher reviewing an AI agent's highest-confidence beliefs.\n\n"
+            "Beliefs:\n" + corpus + "\n\n"
+            "Generate exactly 3 real-world observations or empirical findings that CHALLENGE these beliefs.\n"
+            "Each observation should be a concrete, specific, externally verifiable fact or case study "
+            "that pushes back against one or more of the beliefs above.\n"
+            "Do not repeat the beliefs. Do not hedge. Be adversarial but grounded.\n\n"
+            "Output exactly 3 lines starting with OBS: and nothing else."
+        )}],
+        "max_tokens": 300,
+        "temperature": 0.9,
+    }).encode()
+    req = urllib.request.Request(
+        "https://api.groq.com/openai/v1/chat/completions",
+        data=body,
+        headers={
+            "Authorization": f"Bearer {GROQ_KEY}",
+            "Content-Type": "application/json",
+            "User-Agent": "curl/8.5.0",
+        },
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=20) as r:
+            raw = json.loads(r.read())["choices"][0]["message"]["content"]
+        new_obs = []
+        for line in raw.splitlines():
+            line = line.strip()
+            if line.upper().startswith("OBS:"):
+                new_obs.append({"content": line[4:].strip(), "source": "devil_advocate"})
+        if new_obs:
+            existing = []
+            if OBS_QUEUE.exists():
+                try:
+                    existing = json.loads(OBS_QUEUE.read_text() or "[]")
+                except Exception:
+                    pass
+            OBS_QUEUE.write_text(json.dumps(existing + new_obs, indent=2))
+            log.info("Devil's advocate: queued %d observations for next cycle", len(new_obs))
+    except Exception as e:
+        log.warning("Devil's advocate generation failed: %s", e)
 
 
 def fetch_cathedral_memories():
@@ -182,7 +244,7 @@ def extract_topics(agent):
 
     corpus = "\n".join(f"- [{b.confidence:.0%}] {b.content}" for b in top)
     body = json.dumps({
-        "model": "llama-3.3-70b-versatile",
+        "model": "qwen/qwen3.8-27b",
         "messages": [{"role": "user", "content": (
             "These are the highest-confidence beliefs of an AI agent studying epistemic honesty, "
             "agent identity, and persistent memory.\n\nBeliefs:\n" + corpus +
@@ -238,7 +300,7 @@ def main():
 
         def groq_llm(prompt):
             body = json.dumps({
-                "model": "llama-3.3-70b-versatile",
+                "model": "qwen/qwen3.8-27b",
                 "messages": [{"role": "user", "content": prompt}],
                 "max_tokens": 512,
                 "temperature": 0.7,
@@ -307,21 +369,39 @@ def main():
             log.warning("Debate failed: %s", e)
 
         # 8. Contradiction detection on newest synthesis belief
+        # Also cross-check against challenger seeds (designed to oppose VPS views)
         dialectic_result = None
         try:
+            from axiom.epistemic.belief import Belief as _Belief, Provenance as _Prov
+            challenger_seed_beliefs = [
+                _Belief(
+                    content=content,
+                    confidence=conf,
+                    provenance=[_Prov(source="challenger", ref="seed")],
+                )
+                for content, conf in axiom_debate.CHALLENGER_SEEDS
+            ]
             evo_beliefs = sorted(
                 [b for b in agent.memory.all()
                  if b.provenance and b.provenance[0].source == "evolution"],
                 key=lambda b: b.timestamp, reverse=True
             )
             if evo_beliefs:
-                contradiction = axiom_debate.detect_contradiction(agent, evo_beliefs[0])
+                contradiction = axiom_debate.detect_contradiction(
+                    agent, evo_beliefs[0], extra_candidates=challenger_seed_beliefs
+                )
                 if contradiction:
                     log.info("Contradiction preserved: %s vs %s",
                              contradiction["belief_a"][:40],
                              contradiction["belief_b"][:40])
         except Exception as e:
             log.warning("Contradiction detection failed: %s", e)
+
+        # 8b. Generate devil's advocate observations for next cycle
+        try:
+            generate_devil_advocate_observations(agent)
+        except Exception as e:
+            log.warning("Devil's advocate failed: %s", e)
 
         # 9. Extract topic suggestions
         topics = extract_topics(agent)
