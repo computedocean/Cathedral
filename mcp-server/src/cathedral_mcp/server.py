@@ -174,6 +174,89 @@ def _fmt(obj: dict) -> str:
     return json.dumps(obj, indent=2, ensure_ascii=False)
 
 
+# ── Resources ────────────────────────────────────────────────────────────────
+# Resources let models browse Cathedral memory like a filesystem — enumerate
+# and dereference memories directly without tool calls.
+
+@mcp.resource("cathedral://memories")
+def cathedral_memory_index() -> str:
+    """
+    Index of all Cathedral memories.
+
+    Browse this to discover what the agent knows before deciding which memories
+    to read in full or which context to pass to cathedral_wake().
+    """
+    data = _get("/memories", limit=100, sort="importance")
+    memories = data if isinstance(data, list) else data.get("memories", [])
+    if not memories:
+        return "No memories stored yet."
+    lines = [f"# Cathedral Memory Index ({len(memories)} memories)\n"]
+    for m in memories:
+        preview = m["content"][:120].replace("\n", " ")
+        if SANITISE:
+            preview, _ = _sanitise(preview)
+        lines.append(
+            f"[{m['id']}]  cat={m['category']}  imp={m['importance']:.2f}  "
+            f"{preview}{'…' if len(m['content']) > 120 else ''}"
+        )
+    return "\n".join(lines)
+
+
+@mcp.resource("cathedral://memories/{memory_id}")
+def cathedral_memory_item(memory_id: str) -> str:
+    """
+    Read a specific Cathedral memory by ID.
+
+    Get the full content of any memory whose ID you found in
+    cathedral://memories or a search result.
+    """
+    return _fmt(_get(f"/memories/{memory_id}"))
+
+
+@mcp.resource("cathedral://identity")
+def cathedral_identity_resource() -> str:
+    """
+    Identity memories — who the agent is, its core beliefs and values.
+
+    These are the memories that define the agent's persistent self-model.
+    Read this to understand the agent's character before a session.
+    """
+    data = _get("/memories", category="identity", limit=20, sort="importance")
+    memories = data if isinstance(data, list) else data.get("memories", [])
+    if not memories:
+        return "No identity memories stored yet."
+    lines = ["# Identity Memories\n"]
+    for m in memories:
+        content = m["content"]
+        if SANITISE:
+            content, _ = _sanitise(content)
+        lines.append(f"## {m['id']}  (importance: {m['importance']:.2f})")
+        lines.append(content)
+        lines.append("")
+    return "\n".join(lines)
+
+
+@mcp.resource("cathedral://goals")
+def cathedral_goals_resource() -> str:
+    """
+    Active goals — what the agent is currently working toward.
+
+    Returns all goals with status=active, ordered by priority.
+    """
+    data = _get("/goals")
+    goals = data.get("goals", []) if isinstance(data, dict) else data
+    active = [g for g in goals if g.get("status") == "active"]
+    if not active:
+        return "No active goals."
+    lines = ["# Active Goals\n"]
+    for g in active:
+        due = f"  due: {g['due_at']}" if g.get("due_at") else ""
+        lines.append(f"## {g['id']}  (priority: {g.get('priority', 0):.2f}{due})")
+        lines.append(g["content"])
+        lines.append("")
+    return "\n".join(lines)
+
+
 # ── Tools ─────────────────────────────────────────────────────────────────────
 
 @mcp.tool()
