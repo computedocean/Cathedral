@@ -101,12 +101,25 @@ CATHEDRAL_API_KEY=your_key cathedral-mcp
 
 | Tool | Description |
 |------|-------------|
-| `cathedral_wake` | Restore full agent identity — call at session start |
-| `cathedral_remember` | Store a memory with category, importance, and tags |
+| `cathedral_wake(context?)` | Restore full agent identity — call at session start. Pass `context` to rank memories by relevance to the current task. |
+| `cathedral_remember` | Store a memory with category, importance, tags, source model, and optional reasoning trace |
 | `cathedral_search` | Search memories by text or category |
 | `cathedral_snapshot` | Take a drift snapshot (cryptographic proof of state) |
 | `cathedral_drift` | Get current drift score vs baseline (0.0 = stable, 1.0 = drifted) |
 | `cathedral_me` | Get agent profile |
+
+## Resources
+
+Cathedral also exposes memories as **MCP resources** — browse them directly without tool calls:
+
+| URI | Description |
+|-----|-------------|
+| `cathedral://memories` | Index of all memories: ID, category, importance, preview |
+| `cathedral://memories/{id}` | Full content of a specific memory |
+| `cathedral://identity` | Identity memories only |
+| `cathedral://goals` | Active goals |
+
+Resources appear in the host's resource browser. Use them to scan what the agent knows before deciding which context to pass to `cathedral_wake()`.
 
 ---
 
@@ -115,15 +128,17 @@ CATHEDRAL_API_KEY=your_key cathedral-mcp
 ```
 User: Start a new session
 
-Agent calls: cathedral_wake()
-→ Returns: identity memories, goals, recent context, temporal info
+Agent calls: cathedral_wake(context="Fixing a memory poisoning vulnerability")
+→ Returns: identity memories ranked by relevance to this task, goals, temporal info
 
 [session work happens]
 
 Agent calls: cathedral_remember(
     content="Decided to prioritise API stability over new features this quarter",
     category="goal",
-    importance=0.8
+    importance=0.8,
+    source_model="claude-sonnet-4-6",
+    reasoning="User confirmed this in planning session — deprioritised two feature PRs"
 )
 
 Agent calls: cathedral_snapshot(note="post-planning-session")
