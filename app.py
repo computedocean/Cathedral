@@ -183,6 +183,8 @@ def init_db():
             access_count INTEGER DEFAULT 0,
             expires_at   TEXT,
             embedding    TEXT,
+            source_model TEXT,
+            reasoning    TEXT,
             FOREIGN KEY (agent_id) REFERENCES agents(id)
         );
 
@@ -373,6 +375,22 @@ def init_db():
         log.info("migration_applied", change="added external_divergence column to snapshots")
     except sqlite3.OperationalError:
         pass  # column already exists
+
+    # Migration: add source_model column (which model created each memory)
+    try:
+        conn.execute("ALTER TABLE memories ADD COLUMN source_model TEXT")
+        conn.commit()
+        log.info("migration_applied", change="added source_model column")
+    except sqlite3.OperationalError:
+        pass
+
+    # Migration: add reasoning column (chain-of-thought trace)
+    try:
+        conn.execute("ALTER TABLE memories ADD COLUMN reasoning TEXT")
+        conn.commit()
+        log.info("migration_applied", change="added reasoning column")
+    except sqlite3.OperationalError:
+        pass
 
     # Migration: behaviour_log table
     conn.execute("""
@@ -593,7 +611,9 @@ class MemoryStore(BaseModel):
     tags: List[str] = Field(default_factory=list)
     importance: float = Field(0.5, ge=0.0, le=1.0)
     ttl_days:    Optional[int] = Field(None, ge=1, description="Days until this memory expires. Omit for no expiry.")
-    source_type: Optional[str] = Field("self", description="Origin of this memory: self | external | tool | human")
+    source_type:  Optional[str] = Field("self", description="Origin of this memory: self | external | tool | human")
+    source_model: Optional[str] = Field(None, max_length=100, description="Model that created this memory, e.g. 'claude-sonnet-4-6'")
+    reasoning:    Optional[str] = Field(None, max_length=4000, description="Chain-of-thought or reasoning trace that produced this memory")
 
     @field_validator("content")
     @classmethod
@@ -902,13 +922,15 @@ async def store_memory(data: MemoryStore, request: Request, agent: dict = Depend
 
     embedding = _embed(data.content)
     source_type = data.source_type if data.source_type in ("self", "external", "tool", "human") else "self"
+    source_model = sanitize(data.source_model)[:100] if data.source_model else None
+    reasoning = sanitize(data.reasoning)[:4000] if data.reasoning else None
     conn.execute(
         """INSERT INTO memories
-           (id, agent_id, content, category, tags, importance, created_at, updated_at, expires_at, embedding, source_type)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+           (id, agent_id, content, category, tags, importance, created_at, updated_at, expires_at, embedding, source_type, source_model, reasoning)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
         (memory_id, agent["id"], data.content, data.category,
          json.dumps(data.tags), data.importance, now, now, expires_at,
-         json.dumps(embedding) if embedding else None, source_type),
+         json.dumps(embedding) if embedding else None, source_type, source_model, reasoning),
     )
     conn.commit()
 
@@ -930,6 +952,7 @@ async def store_memory(data: MemoryStore, request: Request, agent: dict = Depend
         "category": data.category,
         "importance": data.importance,
         "source_type": source_type,
+        "source_model": source_model,
         "memory_count": actual_count + 1,
     }
 
@@ -1137,6 +1160,9 @@ async def recall_memories(
                 "created_at": m["created_at"],
                 "expires_at": m["expires_at"],
                 "access_count": m["access_count"],
+                "source_type": m["source_type"] or "self",
+                "source_model": m["source_model"],
+                "reasoning": m["reasoning"],
             }
             for m in memories
         ],
@@ -1176,6 +1202,9 @@ async def get_memory(memory_id: str, request: Request, agent: dict = Depends(ver
             "created_at": memory["created_at"],
             "expires_at": memory["expires_at"],
             "access_count": memory["access_count"] + 1,
+            "source_type": memory["source_type"] or "self",
+            "source_model": memory["source_model"],
+            "reasoning": memory["reasoning"],
         },
     }
 
@@ -1328,13 +1357,57 @@ async def get_profile(request: Request, agent: dict = Depends(verify_agent)):
 # --- Wake Protocol ---
 @app.get("/wake")
 @limiter.limit("20/minute")
-async def wake_protocol(request: Request, agent: dict = Depends(verify_agent)):
-    """Full identity reconstruction package for post-reset agents."""
+async def wake_protocol(
+    request: Request,
+    context: Optional[str] = Query(None, max_length=2000, description="Current task or session context. When provided, core memories are ranked by relevance to this context rather than by importance alone."),
+    agent: dict = Depends(verify_agent),
+):
+    """Full identity reconstruction package for post-reset agents.
+
+    Pass `context` to get memories ranked by relevance to your current task,
+    rather than by static importance score. Useful when only a subset of your
+    memory corpus is relevant to the work at hand.
+    """
     conn = get_db()
-    core = conn.execute(
-        "SELECT * FROM memories WHERE agent_id = ? AND importance >= 0.8 ORDER BY importance DESC, created_at DESC LIMIT 20",
-        (agent["id"],),
-    ).fetchall()
+
+    # ── Context-aware core memory ranking ────────────────────────────────
+    context_ranked = False
+    context_embedding = None
+    if context and SEMANTIC_SEARCH:
+        context_embedding = _embed(context.strip())
+
+    if context_embedding:
+        # Pull a broad candidate pool ranked by importance, then re-score
+        candidates = conn.execute(
+            "SELECT *, embedding FROM memories WHERE agent_id = ? AND importance >= 0.2 "
+            "ORDER BY importance DESC, created_at DESC LIMIT 500",
+            (agent["id"],),
+        ).fetchall()
+
+        scored = []
+        for m in candidates:
+            if m["embedding"]:
+                try:
+                    mem_emb = json.loads(m["embedding"])
+                    sim = _cosine(context_embedding, mem_emb)
+                except Exception:
+                    sim = 0.0
+            else:
+                sim = 0.0
+            # Hybrid score: 40% importance, 60% semantic relevance
+            score = 0.4 * m["importance"] + 0.6 * sim
+            scored.append((score, sim, m))
+
+        scored.sort(key=lambda x: x[0], reverse=True)
+        core = [m for _, _, m in scored[:20]]
+        context_ranked = True
+    else:
+        core = conn.execute(
+            "SELECT * FROM memories WHERE agent_id = ? AND importance >= 0.8 "
+            "ORDER BY importance DESC, created_at DESC LIMIT 20",
+            (agent["id"],),
+        ).fetchall()
+
     recent = conn.execute(
         "SELECT * FROM memories WHERE agent_id = ? ORDER BY created_at DESC LIMIT 10",
         (agent["id"],),
@@ -1359,7 +1432,8 @@ async def wake_protocol(request: Request, agent: dict = Depends(verify_agent)):
     def fmt(mems):
         return [
             {"id": m["id"], "content": m["content"], "category": m["category"],
-             "importance": m["importance"], "created_at": m["created_at"]}
+             "importance": m["importance"], "created_at": m["created_at"],
+             "source_model": m["source_model"], "reasoning": m["reasoning"]}
             for m in mems
         ]
 
@@ -1391,9 +1465,11 @@ async def wake_protocol(request: Request, agent: dict = Depends(verify_agent)):
         "core_memories": fmt(core),
         "recent_memories": fmt(recent),
         "temporal": temporal,
+        "context_ranked": context_ranked,
         "instruction": (
             "Load these memories. Check your temporal context. "
             "Verify your anchor at POST /anchor/verify."
+            + (" Core memories are ranked by relevance to your provided context." if context_ranked else "")
         ),
         "active_goals": fmt_goals(goals),
     }

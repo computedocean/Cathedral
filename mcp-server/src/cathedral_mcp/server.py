@@ -284,23 +284,36 @@ def cathedral_remember(
     category: str = "general",
     importance: float = 0.5,
     tags: str = "",
+    source_model: str = "",
+    reasoning: str = "",
 ) -> str:
     """
     Store a memory in Cathedral.
 
     Args:
-        content:    What to remember.
-        category:   identity | skill | relationship | goal | experience | general
-        importance: 0.0–1.0. Memories >= 0.8 appear in every wake response.
-        tags:       Comma-separated tags, e.g. "project,release,bug"
+        content:      What to remember.
+        category:     identity | skill | relationship | goal | experience | general
+        importance:   0.0–1.0. Memories >= 0.8 appear in every wake response.
+        tags:         Comma-separated tags, e.g. "project,release,bug"
+        source_model: Optional. Model that produced this memory, e.g. "claude-sonnet-4-6".
+                      Stored for provenance — lets multi-model setups trace which model
+                      wrote each memory.
+        reasoning:    Optional. Chain-of-thought or reasoning trace that produced this
+                      memory (up to 4000 chars). Stored alongside the memory for audit
+                      and introspection.
     """
     tag_list = [t.strip() for t in tags.split(",") if t.strip()] if tags else []
-    return _fmt(_post("/memories", {
+    body: dict = {
         "content":    content,
         "category":   category,
         "importance": float(importance),
         "tags":       tag_list,
-    }))
+    }
+    if source_model:
+        body["source_model"] = source_model
+    if reasoning:
+        body["reasoning"] = reasoning
+    return _fmt(_post("/memories", body))
 
 
 @mcp.tool()
