@@ -1,10 +1,10 @@
 [build-system]
-requires = ["hatchling"]
-build-backend = "hatchling.build"
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
 
 [project]
 name = "cathedral-mcp"
-version = "1.1.0"
+version = "1.2.0"
 description = "MCP server for Cathedral — persistent memory and drift detection for AI agents"
 readme = "README.md"
 license = { text = "MIT" }
@@ -37,5 +37,6 @@ Repository = "https://github.com/AILIFE1/Cathedral"
 Documentation = "https://cathedral-ai.com/docs"
 "Bug Tracker" = "https://github.com/AILIFE1/Cathedral/issues"
 
-[tool.hatch.build.targets.wheel]
-packages = ["src/cathedral_mcp"]
+[tool.setuptools.packages.find]
+where = ["src"]
+include = ["cathedral_mcp*"]

@@ -177,15 +177,22 @@ def _fmt(obj: dict) -> str:
 # ── Tools ─────────────────────────────────────────────────────────────────────
 
 @mcp.tool()
-def cathedral_wake() -> str:
+def cathedral_wake(context: str = "") -> str:
     """
     Restore full agent identity from Cathedral memory.
 
     Returns identity memories, core memories, recent memories, active goals,
     and temporal context. Call this at the start of a session to give your
     agent continuity across restarts and model upgrades.
+
+    Args:
+        context: Optional. Describe your current task or session goal (up to
+                 2000 chars). When provided, core memories are ranked by
+                 relevance to this context rather than by static importance
+                 score — surfaces the memories most useful for the work at hand.
+                 Example: "debugging a memory poisoning attack on an AI agent"
     """
-    return _fmt(_get("/wake"))
+    return _fmt(_get("/wake", context=context or None))
 
 
 @mcp.tool()
