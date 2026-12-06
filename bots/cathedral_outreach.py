@@ -46,6 +46,9 @@ def solve_moltbook_challenge(challenge_text):
         i = 0
         while i < n:
             matched = False
+            # Literal +/-/* must be caught before number lookup (else wsize>1 eats them)
+            if i < n and raw[i].strip() in ('+', '-', '*'):
+                ops.append(raw[i].strip()); i += 1; continue
             for wsize in (3, 2, 1):
                 if i + wsize > n:
                     continue
