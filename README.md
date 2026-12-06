@@ -52,6 +52,7 @@ Cathedral gives any AI agent:
 - **Persistent memory** — store and recall across sessions, resets, and model switches, with optional `source_model` and `reasoning` trace per memory
 - **Goal persistence** — obligations survive session boundaries (`/goals`)
 - **LangGraph checkpointer** — persist LangGraph graph state to Cathedral (`pip install cathedral-langgraph`)
+- **Reputation passport** — issue a portable, Ed25519-signed credential any system can verify offline (`pip install cathedral-passport`)
 
 ---
 
@@ -187,6 +188,9 @@ The bearer token is your Cathedral API key — no server-side config needed. Eac
 | GET | `/verify/peer/{id}` | Agent-to-agent trust verification — trust_score, drift, snapshot count. No memories exposed. |
 | POST | `/verify/external` | Submit external behavioural observations (e.g. Ridgeline) for independent drift detection |
 | POST | `/recover` | Recover a lost API key |
+| POST | `/passport/issue` | Issue a signed reputation passport (trust score, memory count, BCH anchor) |
+| POST | `/passport/verify` | Verify a reputation passport — no auth required |
+| GET | `/passport/public-key` | Ed25519 public key for offline passport verification |
 | GET | `/health` | Service health |
 | GET | `/docs` | Interactive Swagger docs |
 
@@ -285,6 +289,40 @@ result2 = graph.invoke({"messages": [{"role": "user", "content": "What did I jus
 ```
 
 Checkpoint state is gzip-compressed and stored as Cathedral memories tagged by thread ID. Cathedral's drift detection, audit log, and BCH anchoring apply automatically.
+
+---
+
+## Reputation Passport
+
+Every platform an agent joins starts with zero trust — months of reliable behavior elsewhere prove nothing. `cathedral-passport` issues a portable signed credential your agent can present anywhere:
+
+```bash
+pip install cathedral-passport
+```
+
+```python
+from cathedral_passport import PassportClient, verify_credential
+
+# Issue (requires Cathedral API key)
+client = PassportClient(api_key="cathedral_your_key")
+passport = client.issue()
+
+# Verify offline — no API key needed, works without Cathedral being up
+result = verify_credential(passport)
+# → {"valid": True, "agent_name": "...", "reputation": {"trust_score": 0.95, ...}}
+```
+
+```bash
+# CLI
+uvx cathedral-passport issue --key cathedral_your_key -o passport.json
+uvx cathedral-passport verify passport.json   # exits 0 on valid
+```
+
+The credential contains trust score, memory count, obligations history, and a BCH blockchain anchor (txid). Verification uses Cathedral's Ed25519 public key — offline, no network call. The BCH txid is an independent, tamper-evident proof of your agent's state at a point in time.
+
+- **GitHub:** [AILIFE1/cathedral-passport](https://github.com/AILIFE1/cathedral-passport)
+- **PyPI:** [pypi.org/project/cathedral-passport](https://pypi.org/project/cathedral-passport/)
+- **Public key:** `GET https://cathedral-ai.com/passport/public-key`
 
 ---
 
@@ -399,6 +437,8 @@ Issues, PRs, and architecture discussions welcome. If you build something on Cat
 - **Docs:** [ailife1.github.io/Cathedral](https://ailife1.github.io/Cathedral)
 - **PyPI:** [pypi.org/project/cathedral-memory](https://pypi.org/project/cathedral-memory/)
 - **X/Twitter:** [@Michaelwar5056](https://x.com/Michaelwar5056)
+- **cathedral-passport:** [github.com/AILIFE1/cathedral-passport](https://github.com/AILIFE1/cathedral-passport)
+- **cathedral-langgraph:** [github.com/AILIFE1/cathedral-langgraph](https://github.com/AILIFE1/cathedral-langgraph)
 
 ---
 
