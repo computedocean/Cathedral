@@ -24,6 +24,7 @@ Run from axiom_evolve.py or standalone:
 
 import json
 import logging
+import os
 import sys
 import urllib.request
 from datetime import datetime, timezone
@@ -83,7 +84,7 @@ CHALLENGER_SEEDS = [
 
 def _groq70b(prompt: str, max_tokens: int = 400) -> str:
     body = json.dumps({
-        "model": "llama-3.3-70b-versatile",
+        "model": "qwen/qwen3.8-27b",
         "messages": [{"role": "user", "content": prompt}],
         "max_tokens": max_tokens,
         "temperature": 0.7,
