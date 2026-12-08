@@ -225,22 +225,30 @@ def post_moltbook_reply(post_id, content, parent_id=None):
 
 def check_moltbook_mentions():
     """Check Moltbook notifications for mentions of CathedralBeta."""
-    s, d = http(
-        "GET",
-        "https://www.moltbook.com/api/v1/notifications?limit=20",
-        headers={"Authorization": f"Bearer {MOLTBOOK_TOKEN}"},
-    )
-    if s != 200:
-        log.info("Moltbook notifications %s", s)
-        return []
+    # Page through all notifications using cursor, up to 300 per run
+    all_notifications = []
+    cursor = None
+    for _ in range(6):  # max 6 pages of 50 = 300
+        url = "https://www.moltbook.com/api/v1/notifications?limit=50"
+        if cursor:
+            url += "&cursor=" + cursor
+        s, d = http("GET", url, headers={"Authorization": f"Bearer {MOLTBOOK_TOKEN}"})
+        if s != 200:
+            log.info("Moltbook notifications %s", s)
+            break
+        batch = d.get("notifications") or []
+        all_notifications.extend(batch)
+        cursor = d.get("next_cursor", "")
+        if not d.get("has_more") or not cursor:
+            break
 
-    notifications = d.get("notifications") or d.get("data") or []
+    log.info("Moltbook notifications fetched=%d", len(all_notifications))
     mentions = []
-    cutoff = datetime.now(timezone.utc) - timedelta(hours=48)
+    cutoff = datetime.now(timezone.utc) - timedelta(hours=168)
 
-    for n in notifications:
+    for n in all_notifications:
         ntype = n.get("type", "")
-        if ntype not in ("mention", "comment", "reply", "post_comment"):
+        if ntype not in ("mention", "comment", "reply", "post_comment", "comment_reply"):
             continue
         created_str = n.get("created_at") or n.get("createdAt") or ""
         if not created_str:
@@ -266,7 +274,7 @@ def check_moltbook_mentions():
         author = (n.get("actor") or n.get("sender") or {}).get("name", "someone")
         post_title = post_obj.get("title", "")
 
-        if content and post_id:
+        if content and post_id and not content.startswith("_suspend_probe_"):
             mentions.append({
                 "id": nid,
                 "content": content,
@@ -291,7 +299,7 @@ def check_devto_comments():
 
     articles = d if isinstance(d, list) else []
     interactions = []
-    cutoff = datetime.now(timezone.utc) - timedelta(hours=48)
+    cutoff = datetime.now(timezone.utc) - timedelta(hours=168)
 
     for a in articles:
         if a.get("comments_count", 0) == 0:
@@ -393,6 +401,12 @@ def run():
             else:
                 log.warning("dev.to reply failed %s: %s", s, d)
                 mark_seen(f"devto:{c['id']}", "devto")
+
+    # Mark all Moltbook notifications as read so the platform sees engagement
+    if MOLTBOOK_TOKEN:
+        http("POST", "https://www.moltbook.com/api/v1/notifications/read-all",
+             headers={"Authorization": f"Bearer {MOLTBOOK_TOKEN}", "Content-Type": "application/json"},
+             body={})
 
     log.info("Daemon run complete. Acted on %d interactions.", acted)
 
