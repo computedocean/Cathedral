@@ -64,16 +64,29 @@ def compute_trust_score(agent_id: str, agent_name: str, conn: sqlite3.Connection
     if len(snaps) >= 2:
         # Id-based divergence: (|prev_count - curr_count|) / max(prev_count, 1)
         drifts = []
+        weights = []
+        import json as _json
+        import math as _math
+        from datetime import datetime as _dt, timezone as _tz
+        now_ts = _dt.now(_tz.utc)
         for i in range(1, len(snaps)):
-            import json as _json
             prev = _json.loads(snaps[i - 1]["memories_json"])
             curr = _json.loads(snaps[i]["memories_json"])
             prev_ids = {m["id"] for m in prev}
             curr_ids = {m["id"] for m in curr}
             changed = len((prev_ids - curr_ids) | (curr_ids - prev_ids))
             drifts.append(changed / max(len(prev_ids), 1))
+            # Exponential time-decay: recent pairs weighted higher.
+            # Half-life ~30 days so 60-day-old data counts ~25%.
+            try:
+                snap_ts = _dt.fromisoformat(snaps[i]["created_at"].replace("Z", "+00:00"))
+                days_ago = (now_ts - snap_ts).total_seconds() / 86400
+            except Exception:
+                days_ago = 0
+            weights.append(_math.exp(-0.023 * days_ago))  # ln(2)/30 ≈ 0.023
 
-        avg_drift = sum(drifts) / len(drifts)
+        total_w = sum(weights) or 1.0
+        avg_drift = sum(d * w for d, w in zip(drifts, weights)) / total_w
         # 0 drift = 30 pts; 0.25+ drift = 0 pts
         consistency_pts = round(max(0.0, 30.0 * (1.0 - avg_drift * 4.0)), 1)
         breakdown["consistency"] = {
@@ -81,6 +94,7 @@ def compute_trust_score(agent_id: str, agent_name: str, conn: sqlite3.Connection
             "max": 30,
             "avg_drift": round(avg_drift, 4),
             "snapshots_compared": len(drifts),
+            "time_weighted": True,
         }
     else:
         consistency_pts = 0.0

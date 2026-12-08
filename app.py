@@ -1915,7 +1915,14 @@ async def detect_drift(request: Request, agent: dict = Depends(verify_agent)):
         divergence = id_divergence
         scoring_method = "id_based"
 
-    flagged = divergence > 0.15  # tighter threshold for semantic scoring
+    # Separate tamper signal (modifications + removals of existing memories)
+    # from growth signal (new memories added since snapshot).
+    # Flag only on tamper: legitimate learning should not trigger alerts.
+    tamper_count = len(removed) + len(modified)
+    growth_count = len(added)
+    tamper_score = round(tamper_count / total_snap, 4)
+    growth_score = round(growth_count / total_snap, 4)
+    flagged = tamper_score > 0.10  # only flag modifications/removals
 
     return {
         "success": True,
@@ -1928,6 +1935,8 @@ async def detect_drift(request: Request, agent: dict = Depends(verify_agent)):
         "hashes_match": live_hash == snap_row["content_hash"],
         "divergence_score": divergence,
         "id_divergence": id_divergence,
+        "tamper_score": tamper_score,
+        "growth_score": growth_score,
         "scoring_method": scoring_method,
         "flagged": flagged,
         "changes": {
@@ -1945,7 +1954,7 @@ async def detect_drift(request: Request, agent: dict = Depends(verify_agent)):
             "memory_poisoning_resistant": True,
             "audit_trail":                True,
             "bch_anchored":               bool(agent.get("anchor_hash")),
-            "threat":                     "drift_detected" if flagged else "none",
+            "threat":                     "tamper_detected" if flagged else ("growth" if growth_score > 0 else "none"),
             "recommendation": (
                 "Review changes immediately -- corpus has drifted beyond threshold."
                 if flagged else
@@ -3762,3 +3771,178 @@ async def resolve_conflict(
         "resolved_content": winner_content,
     }
 
+
+
+# ---------------------------------------------------------------------------
+# PASSPORT  --  agent-reputation-passport/1.0
+# ---------------------------------------------------------------------------
+import os as _os
+import json as _json
+import hashlib as _hashlib
+import base64 as _b64
+from cryptography.hazmat.primitives.asymmetric.ed25519 import (
+    Ed25519PrivateKey as _Ed25519PrivateKey,
+    Ed25519PublicKey as _Ed25519PublicKey,
+)
+from cryptography.hazmat.primitives.serialization import Encoding as _Enc, PublicFormat as _PF
+from cryptography.exceptions import InvalidSignature as _InvalidSignature
+
+PASSPORT_PUBLIC_KEY_HEX = "cddc8eb1c0e43e4be01601f675b3d15a21f2d2895457ff00185f6b4870dca074"
+_PASSPORT_TTL_DAYS = 7
+
+
+def _passport_private_key():
+    raw_hex = _os.environ.get("PASSPORT_PRIVATE_KEY", "")
+    if not raw_hex:
+        raise ValueError("PASSPORT_PRIVATE_KEY not set")
+    return _Ed25519PrivateKey.from_private_bytes(bytes.fromhex(raw_hex))
+
+
+def _sign_passport(credential: dict) -> str:
+    """Sign credential dict (without 'signature' key) using Ed25519."""
+    payload = _json.dumps(credential, sort_keys=True, separators=(",", ":")).encode()
+    sig_bytes = _passport_private_key().sign(payload)
+    return _b64.b64encode(sig_bytes).decode()
+
+
+def _verify_passport_sig(credential: dict) -> bool:
+    """Verify Ed25519 signature on credential."""
+    sig_b64 = credential.get("signature", "")
+    if not sig_b64:
+        return False
+    body = {k: v for k, v in credential.items() if k != "signature"}
+    payload = _json.dumps(body, sort_keys=True, separators=(",", ":")).encode()
+    try:
+        pub = _Ed25519PublicKey.from_public_bytes(bytes.fromhex(PASSPORT_PUBLIC_KEY_HEX))
+        pub.verify(_b64.b64decode(sig_b64), payload)
+        return True
+    except (_InvalidSignature, Exception):
+        return False
+
+
+@app.get("/passport/public-key")
+def passport_public_key():
+    """Return Cathedral's Ed25519 public key for offline passport verification."""
+    return {
+        "algorithm": "Ed25519",
+        "public_key_hex": PASSPORT_PUBLIC_KEY_HEX,
+        "issuer": "https://cathedral-ai.com",
+        "usage": "Verify agent-reputation-passport/1.0 credentials offline",
+    }
+
+
+@app.post("/passport/issue")
+def passport_issue(request: Request, agent: dict = Depends(verify_agent)):
+    """Issue a signed reputation passport for the authenticated agent."""
+    import re as _re2
+    conn = get_db()
+
+    mem_count = conn.execute(
+        "SELECT COUNT(*) FROM memories WHERE agent_id=? AND (expires_at IS NULL OR expires_at > ?)",
+        (agent["id"], datetime.now(timezone.utc).isoformat()),
+    ).fetchone()[0]
+
+    obligations = conn.execute(
+        "SELECT status FROM obligations WHERE agent_id=?", (agent["id"],)
+    ).fetchall()
+    fulfilled = sum(1 for r in obligations if r["status"] == "fulfilled")
+    failed    = sum(1 for r in obligations if r["status"] == "failed")
+    snap_count = conn.execute(
+        "SELECT COUNT(*) FROM snapshots WHERE agent_id=?", (agent["id"],)
+    ).fetchone()[0]
+
+    snap = conn.execute(
+        "SELECT content_hash, external_divergence FROM snapshots WHERE agent_id=? ORDER BY created_at DESC LIMIT 1",
+        (agent["id"],),
+    ).fetchone()
+
+    bch = conn.execute(
+        "SELECT txid, anchored_at FROM bch_anchors WHERE agent_id=? ORDER BY anchored_at DESC LIMIT 1",
+        (agent["id"],),
+    ).fetchone()
+
+    conn.close()
+
+    # Trust score computation (same formula as /verify/peer)
+    internal_drift = 0.0  # low-cost: use anchor presence as proxy
+    external_drift = float(snap["external_divergence"]) if snap and snap["external_divergence"] is not None else 0.0
+    trust = 1.0 - (internal_drift * 0.6 + external_drift * 0.4)
+    if snap_count == 0:
+        trust = max(0.0, trust - 0.3)
+    if not agent.get("anchor_hash"):
+        trust = max(0.0, trust - 0.1)
+    trust = round(max(0.0, min(1.0, trust)), 4)
+
+    now = datetime.now(timezone.utc)
+    expires = now + timedelta(days=_PASSPORT_TTL_DAYS)
+
+    anchors = []
+    if bch:
+        anchors.append({
+            "type": "BCH",
+            "txid": bch["txid"],
+            "anchored_at": bch["anchored_at"],
+        })
+
+    credential = {
+        "spec": "agent-reputation-passport/1.0",
+        "agent_uid": agent["id"],
+        "agent_name": agent["name"],
+        "issued_at": now.isoformat(),
+        "expires_at": expires.isoformat(),
+        "reputation": {
+            "trust_score": trust,
+            "memory_count": mem_count,
+            "obligations_fulfilled": fulfilled,
+            "obligations_failed": failed,
+            "snapshot_hash": snap["content_hash"] if snap else None,
+            "active_since": agent.get("created_at", ""),
+        },
+        "anchors": anchors,
+        "issuer": "https://cathedral-ai.com",
+    }
+    credential["signature"] = _sign_passport(credential)
+
+    return {"success": True, "passport": credential}
+
+
+class PassportVerifyRequest(BaseModel):
+    passport: dict
+
+
+@app.post("/passport/verify")
+def passport_verify(data: PassportVerifyRequest):
+    """Verify a reputation passport (no auth required — public endpoint)."""
+    p = data.passport
+
+    # Check spec
+    if p.get("spec") != "agent-reputation-passport/1.0":
+        return {"valid": False, "reason": "Unknown spec version"}
+
+    # Check expiry
+    try:
+        expires = datetime.fromisoformat(p["expires_at"])
+        if expires.tzinfo is None:
+            expires = expires.replace(tzinfo=timezone.utc)
+        if expires < datetime.now(timezone.utc):
+            return {"valid": False, "reason": "Passport expired", "expired_at": p["expires_at"]}
+    except (KeyError, ValueError) as e:
+        return {"valid": False, "reason": f"Invalid expires_at: {e}"}
+
+    # Verify issuer
+    if p.get("issuer") != "https://cathedral-ai.com":
+        return {"valid": False, "reason": "Unknown issuer"}
+
+    # Verify signature
+    if not _verify_passport_sig(p):
+        return {"valid": False, "reason": "Invalid signature"}
+
+    return {
+        "valid": True,
+        "agent_uid": p.get("agent_uid"),
+        "agent_name": p.get("agent_name"),
+        "issued_at": p.get("issued_at"),
+        "expires_at": p.get("expires_at"),
+        "reputation": p.get("reputation", {}),
+        "anchors": p.get("anchors", []),
+    }
