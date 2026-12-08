@@ -43,6 +43,7 @@ def solve_moltbook_challenge(challenge_text):
         raw = (challenge_text or "").split()
         n = len(raw)
         nums = []
+        ops = []
         i = 0
         while i < n:
             matched = False
@@ -84,12 +85,32 @@ def solve_moltbook_challenge(challenge_text):
             r'\b(plus|add|added|minus|subtract|subtracted|difference|'
             r'times|multiply|multiplied|product|divided|div|quotient|'
             r'slows|slowed|slow|decrease|decreased|decreases|reduces|reduced|reduce|'
-            r'less|loses|lost|lose|drops|dropped|drop|fell|falls|fall|lower|lowered)\b', norm)
+            r'less|loses|lost|lose|drops|dropped|drop|fell|falls|fall|lower|lowered|divides|divide)\b', norm)
         aggregate = _re.findall(r'\b(total|sum|combined|together)\b', norm)
+        # Merged-window detection: catches ops split as single letters e.g. 's low s' = 'slows'
+        _op_set = {'slows','slowed','slow','decrease','decreased','decreases',
+                   'reduces','reduced','reduce','less','loses','lost','lose',
+                   'drops','dropped','drop','fell','falls','fall','lower','lowered',
+                   'plus','add','added','minus','subtract','subtracted',
+                   'times','multiply','multiplied','divided','div'}
+        _nw = norm.split()
+        for _ws in (2, 3, 4):
+            for _si in range(len(_nw) - _ws + 1):
+                _mg = ''.join(_nw[_si:_si+_ws])
+                if _mg in _op_set and _mg not in explicit:
+                    explicit.append(_mg)
+        # If subtraction ops found, strip multiply-only ops (e.g. times from centimetres)
+        _sub_set = {'slows','slowed','slow','decrease','decreased','decreases',
+                    'reduces','reduced','reduce','less','loses','lost','lose',
+                    'drops','dropped','drop','fell','falls','fall','lower','lowered',
+                    'minus','subtract','subtracted'}
+        _mul_set = {'times','multiply','multiplied','product'}
+        if any(op in _sub_set for op in explicit):
+            explicit = [op for op in explicit if op not in _mul_set]
         # Symbol operators override aggregate/word detection
         if has_asterisk and len(nums) >= 2:
             result = float(nums[0]) * float(nums[1])
-        elif has_slash and len(nums) >= 2:
+        elif not explicit and not aggregate and has_slash and len(nums) >= 2:
             result = float(nums[0]) / float(nums[1]) if nums[1] != 0 else float(nums[0])
         elif not explicit and aggregate:
             result = sum(nums)
@@ -111,7 +132,7 @@ def solve_moltbook_challenge(challenge_text):
                     result -= n2
                 elif op in ('times', 'multiply', 'multiplied', 'product'):
                     result *= n2
-                elif op in ('divided', 'div', 'quotient'):
+                elif op in ('divided', 'div', 'quotient', 'divides', 'divide'):
                     result = result / n2 if n2 != 0 else result
         # Always return 2 decimal places -- Moltbook requires e.g. "100.00"
         return f"{float(result):.2f}"
