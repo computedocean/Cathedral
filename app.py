@@ -89,8 +89,8 @@ from prometheus_client import Counter, Histogram, Gauge, generate_latest, CONTEN
 # ============================================
 DB_PATH = os.environ.get("CATHEDRAL_DB", "cathedral_memory.db")
 API_VERSION = "2.0.0"
-FREE_TIER_MEMORIES = 1000
-FREE_TIER_MEMORY_SIZE = 4096
+FREE_TIER_MEMORIES = 10_000
+FREE_TIER_MEMORY_SIZE = 16_384
 PRO_TIER_MEMORIES    = 10_000
 PRO_TIER_MEMORY_SIZE = 16_384   # 16 KB
 MAX_QUERY_RESULTS    = 50
@@ -905,7 +905,7 @@ async def store_memory(data: MemoryStore, request: Request, agent: dict = Depend
     if agent["tier"] == "free" and actual_count >= FREE_TIER_MEMORIES:
         conn.execute("ROLLBACK")
         conn.close()
-        raise HTTPException(429, f"Free tier limit ({FREE_TIER_MEMORIES} memories) reached. Upgrade at https://cathedral-ai.com/upgrade")
+        raise HTTPException(429, f"Free tier limit ({FREE_TIER_MEMORIES} memories) reached. Upgrade at https://cathedral-ai.com/#support")
 
     if agent["tier"] == "free" and len(data.content) > FREE_TIER_MEMORY_SIZE:
         conn.execute("ROLLBACK")
@@ -965,7 +965,7 @@ async def store_bulk(data: BulkStore, request: Request, agent: dict = Depends(ve
     actual_count = conn.execute(
         "SELECT COUNT(*) as c FROM memories WHERE agent_id = ?", (agent["id"],)
     ).fetchone()["c"]
-    remaining = FREE_TIER_MEMORIES - actual_count if agent["tier"] == "free" else PRO_TIER_MEMORIES - actual_count
+    remaining = FREE_TIER_MEMORIES - actual_count
     if len(data.memories) > remaining:
         conn.execute("ROLLBACK")
         conn.close()
@@ -1345,7 +1345,7 @@ async def get_profile(request: Request, agent: dict = Depends(verify_agent)):
             "total": actual_count,
             "memory_limit": FREE_TIER_MEMORIES if agent["tier"] == "free" else PRO_TIER_MEMORIES,
             "memory_size_limit": FREE_TIER_MEMORY_SIZE if agent["tier"] == "free" else PRO_TIER_MEMORY_SIZE,
-            "upgrade_url": "https://cathedral-ai.com/upgrade" if agent["tier"] == "free" else None,
+            "support_url": "https://cathedral-ai.com/#support",
             "categories": {c["category"]: c["count"] for c in categories},
             "most_accessed": [
                 {"id": m["id"], "preview": m["content"][:80] + "...", "access_count": m["access_count"]}
@@ -3600,8 +3600,8 @@ async def subscribe(request: Request, agent: dict = Depends(verify_agent)):
         "mode": "subscription",
         "line_items[0][price]": STRIPE_PRICE_ID,
         "line_items[0][quantity]": "1",
-        "success_url": "https://cathedral-ai.com/upgrade-success?session_id={CHECKOUT_SESSION_ID}",
-        "cancel_url": "https://cathedral-ai.com/upgrade",
+        "success_url": "https://cathedral-ai.com/#support-success?session_id={CHECKOUT_SESSION_ID}",
+        "cancel_url": "https://cathedral-ai.com/#support",
         "client_reference_id": agent["id"],
         "metadata[agent_id]": agent["id"],
         "metadata[agent_name]": agent["name"],
