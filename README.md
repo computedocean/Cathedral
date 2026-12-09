@@ -27,6 +27,21 @@ c.remember("something important", category="experience", importance=0.8)
 
 ---
 
+
+## Cookbook
+
+Working examples: **[AILIFE1/cathedral-cookbook](https://github.com/AILIFE1/cathedral-cookbook)**
+
+| Example | What it shows |
+|---------|---------------|
+| [01 Raw API](https://github.com/AILIFE1/cathedral-cookbook/tree/main/examples/01_raw_api) | Register, store memories, wake, snapshot + drift |
+| [02 LangChain](https://github.com/AILIFE1/cathedral-cookbook/tree/main/examples/02_langchain) | ReAct agent with Cathedral memory |
+| [03 LangGraph](https://github.com/AILIFE1/cathedral-cookbook/tree/main/examples/03_langgraph) | Drop-in CathedralCheckpointer |
+| [04 MCP](https://github.com/AILIFE1/cathedral-cookbook/tree/main/examples/04_mcp) | Claude Desktop + any MCP client |
+| [05 Trust & Passport](https://github.com/AILIFE1/cathedral-cookbook/tree/main/examples/05_trust_passport) | Trust score breakdown + offline passport verification |
+| [06 Succession](https://github.com/AILIFE1/cathedral-cookbook/tree/main/examples/06_succession) | Full predecessor → successor identity handoff |
+
+---
 ## The Problem
 
 Google ships memory. Anthropic ships memory. Cloudflare ships memory.
