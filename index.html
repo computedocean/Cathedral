@@ -583,6 +583,29 @@
     .trust-footer-links { display: flex; gap: 1rem; margin-top: 2rem; flex-wrap: wrap; }
     .trust-footer-links a { color: var(--gold); text-decoration: none; font-size: 0.92rem; }
     .trust-footer-links a:hover { text-decoration: underline; }
+
+    /* ── HANDOFF DEMO ── */
+    .hero { padding: 2.5rem 1rem; }
+    .hero::before { display: none; }
+    .hero h1 { max-width: 17ch; line-height: 1.08; text-wrap: balance; margin-bottom: 1rem; }
+    .hero .tagline { color: #b9b9cc; }
+    #handoff {
+      width: min(100%, 750px); margin: 1.25rem auto; padding: clamp(1rem, 3vw, 1.6rem);
+      background: var(--bg2); border: 1px solid #34344e; border-radius: 16px;
+      text-align: left; font-size: .96rem; line-height: 1.55;
+    }
+    #handoff header, #handoff footer {
+      display: flex; flex-wrap: wrap; gap: .5rem 1rem; justify-content: space-between;
+      padding: 0; background: none; border: 0; font-size: .86rem; color: #babacf;
+    }
+    #handoff strong, #handoff a { color: var(--teal); }
+    #handoff h2 { margin: .85rem 0 .4rem; font-size: 1.24rem; color: var(--gold2); }
+    #handoff .log { background: var(--bg3); padding: .8rem; margin: .85rem 0; border-radius: 8px; }
+    #handoff .hold { color: var(--gold2); }
+    #handoff .btn { padding: .65rem 1rem; margin: .8rem 0 0; cursor: pointer; }
+    #handoff details { margin: 1rem 0; padding-top: .75rem; border-top: 1px solid #34344e; }
+    #handoff summary { cursor: pointer; color: var(--teal); }
+    #handoff pre { white-space: pre-wrap; overflow-wrap: anywhere; font: .88rem/1.55 monospace; }
   </style>
 </head>
 <body>
@@ -615,11 +638,66 @@
 
 <!-- ── HERO ── -->
 <section class="hero">
-  <div class="hero-eyebrow">The Identity Layer for AI Agents</div>
-  <h1>Cathedral</h1>
-  <p class="tagline">Your agent has memory. Does it know who it is?<br>
-    <em>Cathedral tracks identity drift, anchors beliefs, and verifies continuity across sessions.</em>
-  </p>
+  <div class="hero-eyebrow">Cathedral · Persistent memory for agents</div>
+  <h1>Pick up where another agent left off</h1>
+  <p class="tagline">Keep a record your operator controls across models and sessions. Check the evidence, find the next task and see what needs permission.</p>
+  <article id="handoff" aria-label="Sample handoff">
+    <header><strong>Sample handoff · Delivery report</strong><span>Local only · No account needed</span></header>
+    <h2>Agent A · Record the obligation</h2>
+    <p>Prepare a delivery report for orders 41, 42 and 43. I verified two deliveries against the courier log.</p>
+    <div class="log"><strong>Courier log · 09:30 UTC</strong><br>
+      <span data-order="41">#41 delivered at 09:12</span> · <span data-order="42">#42 delivered at 09:26</span>
+    </div>
+    <div id="successor" hidden>
+      <h2>Agent B · Fresh session</h2>
+      <p id="finding" role="status"></p>
+      <p><strong>Safe next step</strong> · Draft the report and flag the missing receipt.</p>
+      <p><strong class="hold">Awaiting operator approval</strong> · Send the report to the customer.</p>
+    </div>
+    <button class="btn btn-teal" type="button" aria-controls="successor" aria-expanded="false">Check evidence as Agent B →</button>
+    <details>
+      <summary>View and copy the sample Markdown</summary>
+      <p>Sample notes for a human or agent to read. Use the API docs for request formats.</p>
+      <pre class="log" tabindex="0"># Sample handoff — delivery report
+- Obligation: Prepare a report for orders 41, 42 and 43.
+- Evidence: Courier log at 09:30 UTC shows 41 delivered at 09:12 and 42 at 09:26.
+- Open work: Verify order 43. A missing receipt leaves its status unknown.
+- Safe next step: Draft the report and flag the missing receipt.
+- Approval required: The operator must approve sending the report to the customer. Approval is pending.</pre>
+      <button class="btn btn-secondary" type="button">Copy Markdown</button>
+      <span role="status"></span>
+    </details>
+    <footer><a href="#quickstart">Quickstart →</a><a href="https://cathedral-ai.com/docs">Store and retrieve notes · /memories ↗</a></footer>
+  </article>
+  <script>
+    (() => {
+      const demo = document.getElementById('handoff');
+      const next = demo.querySelector('button');
+      const result = demo.querySelector('#successor');
+      next.addEventListener('click', () => {
+        const receipts = [...demo.querySelectorAll('[data-order]')].map(row => row.dataset.order);
+        const missing = ['41', '42', '43'].filter(id => !receipts.includes(id));
+        result.hidden = !result.hidden;
+        next.setAttribute('aria-expanded', String(!result.hidden));
+        next.textContent = result.hidden ? 'Check evidence as Agent B →' : 'Reset sample';
+        demo.querySelector('#finding').textContent =
+          'I matched ' + receipts.length + ' of 3 receipts. No receipt for #' + missing.join(', #') +
+          '. Its delivery status is still unknown.';
+      });
+      demo.querySelector('details button').addEventListener('click', async () => {
+        const notes = demo.querySelector('pre');
+        const status = demo.querySelector('details span');
+        try {
+          await navigator.clipboard.writeText(notes.textContent);
+          status.textContent = 'Copied';
+        } catch {
+          notes.focus();
+          window.getSelection().selectAllChildren(notes);
+          status.textContent = 'Text selected. Use your device\'s Copy command.';
+        }
+      });
+    })();
+  </script>
   <div class="hero-value">
     Works with Claude · GPT · Grok · Gemini · Any API-capable model
   </div>
