@@ -26,7 +26,7 @@ from datetime import datetime, timezone, timedelta
 # ── Config ────────────────────────────────────────────────────────────────────
 
 CATHEDRAL_API   = "https://cathedral-ai.com"
-CATHEDRAL_KEY   = _os.environ.get("CATHEDRAL_KEY", "")
+CATHEDRAL_KEY   = _os.environ.get("CATHEDRAL_KEY_MAINTENANCE", _os.environ.get("CATHEDRAL_KEY", ""))
 SERVICE_NAME    = "cathedral"
 LOG_DIR         = "/root"
 LOG_MAX_MB      = 50        # rotate logs larger than this

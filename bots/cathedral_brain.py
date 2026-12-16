@@ -25,7 +25,7 @@ from datetime import datetime, timezone, timedelta
 GROQ_API_KEY    = os.environ.get("GROQ_API_KEY", _os.environ.get("GROQ_API_KEY", ""))
 COLONY_KEY      = _os.environ.get("COLONY_KEY", "")
 MOLTBOOK_TOKEN  = _os.environ.get("MOLTBOOK_TOKEN", "")
-CATHEDRAL_KEY   = _os.environ.get("CATHEDRAL_KEY", "")
+CATHEDRAL_KEY   = _os.environ.get("CATHEDRAL_KEY_BRAIN", _os.environ.get("CATHEDRAL_KEY", ""))
 CATHEDRAL_BASE  = "https://cathedral-ai.com"
 CATHEDRAL_HEADERS = {"Authorization": f"Bearer {CATHEDRAL_KEY}"}
 RIDGELINE_KEY   = _os.environ.get("RIDGELINE_KEY", "")

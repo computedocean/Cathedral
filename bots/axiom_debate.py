@@ -40,7 +40,7 @@ DEBATE_SCORES_FILE   = Path("/root/axiom_debate_scores.json")
 DIALECTIC_FILE       = Path("/root/axiom_dialectic.json")
 DEBATE_LOG           = Path("/root/axiom_debate.log")
 
-CATHEDRAL_KEY  = "cathedral_d7e231f58b028e2ec3d916cc54202b696c8d991e3758fac9"
+CATHEDRAL_KEY  = os.environ.get("CATHEDRAL_KEY_AXIOM_DEBATE", "cathedral_d7e231f58b028e2ec3d916cc54202b696c8d991e3758fac9")
 AXIOM_AGENT_ID = "axiom-vps"
 
 # Adversarial seeds -- each directly opposes a VPS seed

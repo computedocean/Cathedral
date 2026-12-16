@@ -21,7 +21,7 @@ logging.basicConfig(
 )
 log = logging.getLogger("daemon")
 
-CATHEDRAL_KEY  = "cathedral_d7e231f58b028e2ec3d916cc54202b696c8d991e3758fac9"
+CATHEDRAL_KEY  = os.environ.get("CATHEDRAL_KEY_DAEMON", "cathedral_d7e231f58b028e2ec3d916cc54202b696c8d991e3758fac9")
 CATHEDRAL_BASE = "https://cathedral-ai.com"
 DEVTO_KEY      = "wZuciG2S1HtSPmShkzKL5UkJ"
 GROQ_MODEL     = "qwen/qwen3.8-27b"

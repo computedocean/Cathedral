@@ -74,7 +74,7 @@ from datetime import datetime, timezone, timedelta
 
 GITHUB_TOKEN   = _os.environ.get("GITHUB_TOKEN", "")
 MOLTBOOK_TOKEN = _os.environ.get("MOLTBOOK_TOKEN", "")
-CATHEDRAL_KEY  = _os.environ.get("CATHEDRAL_KEY", "")
+CATHEDRAL_KEY  = _os.environ.get("CATHEDRAL_KEY_MONITOR", _os.environ.get("CATHEDRAL_KEY", ""))
 CATHEDRAL_BASE = "http://localhost:8000"
 COLONY_KEY     = _os.environ.get("COLONY_KEY", "")
 COLONY_BASE    = "https://thecolony.cc/api/v1"
