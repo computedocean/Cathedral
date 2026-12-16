@@ -1,0 +1,454 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Claude Code → Codex Handoff · Cathedral</title>
+  <meta name="description" content="A worked example: Claude Code investigates a memory leak, stores its findings in Cathedral, and Codex picks up in a fresh session with zero context lost." />
+  <meta name="author" content="Cathedral — Michael Ward" />
+  <link rel="canonical" href="https://cathedral-ai.com/handoff-demo" />
+  <meta property="og:type" content="article" />
+  <meta property="og:url" content="https://cathedral-ai.com/handoff-demo" />
+  <meta property="og:title" content="Claude Code → Codex Handoff · Cathedral" />
+  <meta property="og:description" content="Two agents. One task. Zero context lost. A worked example using the Cathedral memory API." />
+  <meta property="og:image" content="https://cathedral-ai.com/og-image.png" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:site" content="@Michaelwar5056" />
+  <meta name="twitter:title" content="Claude Code → Codex Handoff · Cathedral" />
+  <meta name="twitter:description" content="Two agents. One task. Zero context lost." />
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --gold:   #c9a84c;
+      --gold2:  #e8c96a;
+      --bg:     #07070f;
+      --bg2:    #0e0e1a;
+      --bg3:    #14142a;
+      --text:   #dcdce8;
+      --muted:  #888899;
+      --purple: #7c6fd4;
+      --teal:   #4dc9b8;
+      --green:  #4dc97c;
+      --red:    #d46f7c;
+    }
+    html { scroll-behavior: smooth; }
+    body { font-family: 'Segoe UI', system-ui, sans-serif; background: var(--bg); color: var(--text); line-height: 1.7; }
+
+    /* NAV */
+    nav {
+      position: sticky; top: 0; z-index: 100;
+      background: rgba(7,7,15,0.95); backdrop-filter: blur(12px);
+      border-bottom: 1px solid rgba(201,168,76,0.18);
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 0.9rem 2rem;
+    }
+    .nav-logo { font-size: 1.3rem; font-weight: 700; color: var(--gold); text-decoration: none; }
+    .nav-logo span { color: var(--text); }
+    .nav-links { display: flex; gap: 1.5rem; list-style: none; align-items: center; }
+    .nav-links a { color: var(--muted); text-decoration: none; font-size: 0.9rem; transition: color 0.2s; }
+    .nav-links a:hover { color: var(--gold2); }
+    .nav-cta { padding: 0.4rem 1.1rem; border-radius: 6px; font-size: 0.85rem; font-weight: 600; background: linear-gradient(135deg, var(--gold), #a07830); color: #07070f !important; }
+
+    /* HERO */
+    .hero {
+      padding: 4rem 2rem 3rem;
+      text-align: center;
+      background:
+        radial-gradient(ellipse 60% 40% at 50% 0%, rgba(201,168,76,0.09) 0%, transparent 70%),
+        radial-gradient(ellipse 40% 30% at 80% 80%, rgba(77,201,184,0.06) 0%, transparent 60%);
+    }
+    .hero-eyebrow { font-size: 0.75rem; font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase; color: var(--teal); margin-bottom: 1rem; }
+    .hero h1 { font-size: clamp(2rem, 5vw, 3.2rem); font-weight: 800; letter-spacing: -0.02em; line-height: 1.1; margin-bottom: 1rem; }
+    .agent-a { color: var(--purple); }
+    .agent-b { color: var(--teal); }
+    .arrow { color: var(--gold); margin: 0 0.4rem; }
+    .hero-sub { font-size: clamp(1rem, 2vw, 1.15rem); color: var(--muted); max-width: 580px; margin: 0 auto 2rem; }
+    .hero-sub strong { color: var(--text); }
+    .pill-row { display: flex; gap: 0.6rem; flex-wrap: wrap; justify-content: center; margin-bottom: 2.5rem; }
+    .pill { padding: 0.25rem 0.8rem; border-radius: 999px; font-size: 0.75rem; font-weight: 600; border: 1px solid; }
+    .pill-purple { border-color: var(--purple); color: var(--purple); background: rgba(124,111,212,0.08); }
+    .pill-teal   { border-color: var(--teal);   color: var(--teal);   background: rgba(77,201,184,0.08); }
+    .pill-gold   { border-color: var(--gold);   color: var(--gold);   background: rgba(201,168,76,0.08); }
+    .btn { display: inline-block; padding: 0.75rem 1.75rem; border-radius: 8px; font-size: 0.95rem; font-weight: 600; text-decoration: none; transition: transform 0.15s, box-shadow 0.15s; border: none; cursor: pointer; }
+    .btn:hover { transform: translateY(-2px); }
+    .btn-primary { background: linear-gradient(135deg, var(--gold), #a07830); color: #07070f; box-shadow: 0 4px 18px rgba(201,168,76,0.28); }
+    .btn-primary:hover { box-shadow: 0 8px 28px rgba(201,168,76,0.42); }
+    .btn-secondary { border: 1px solid rgba(201,168,76,0.35); color: var(--gold); background: rgba(201,168,76,0.06); }
+    .btn-secondary:hover { background: rgba(201,168,76,0.12); }
+    .btn-teal { border: 1px solid rgba(77,201,184,0.35); color: var(--teal); background: rgba(77,201,184,0.06); }
+    .btn-teal:hover { background: rgba(77,201,184,0.12); }
+    .hero-cta { display: flex; gap: 1rem; justify-content: center; flex-wrap: wrap; }
+
+    /* SCENARIO */
+    .scenario { padding: 3rem 2rem; background: var(--bg2); border-top: 1px solid rgba(255,255,255,0.05); }
+    .container { max-width: 900px; margin: 0 auto; }
+    .scenario-label { font-size: 0.72rem; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase; color: var(--muted); margin-bottom: 0.6rem; }
+    .scenario h2 { font-size: 1.3rem; font-weight: 700; color: var(--gold2); margin-bottom: 0.75rem; }
+    .scenario p { color: var(--text); font-size: 0.95rem; max-width: 700px; }
+    .scenario p + p { margin-top: 0.6rem; }
+
+    /* STEPS */
+    .steps-section { padding: 1rem 2rem 4rem; }
+    .step { max-width: 900px; margin: 0 auto 3rem; }
+    .step-header {
+      display: flex; align-items: center; gap: 1rem; margin-bottom: 1.25rem;
+      padding-bottom: 0.75rem; border-bottom: 1px solid rgba(255,255,255,0.07);
+    }
+    .step-badge {
+      padding: 0.3rem 0.9rem; border-radius: 999px; font-size: 0.75rem; font-weight: 700;
+      letter-spacing: 0.06em; text-transform: uppercase; flex-shrink: 0;
+    }
+    .badge-claude { background: rgba(124,111,212,0.15); border: 1px solid rgba(124,111,212,0.35); color: var(--purple); }
+    .badge-cathedral { background: rgba(201,168,76,0.12); border: 1px solid rgba(201,168,76,0.35); color: var(--gold); }
+    .badge-codex { background: rgba(77,201,184,0.12); border: 1px solid rgba(77,201,184,0.35); color: var(--teal); }
+    .step-title { font-size: 1.1rem; font-weight: 700; color: var(--text); }
+    .step-desc { color: var(--muted); font-size: 0.88rem; }
+
+    /* TERMINAL */
+    .terminal {
+      background: #030308; border: 1px solid rgba(255,255,255,0.08);
+      border-radius: 12px; overflow: hidden; margin-bottom: 1rem;
+    }
+    .terminal-bar {
+      background: #0a0a14; padding: 0.6rem 1rem;
+      display: flex; align-items: center; gap: 0.5rem;
+      border-bottom: 1px solid rgba(255,255,255,0.06);
+    }
+    .dot { width: 10px; height: 10px; border-radius: 50%; }
+    .dot-r { background: #ff5f57; }
+    .dot-y { background: #febc2e; }
+    .dot-g { background: #28c840; }
+    .terminal-label { font-size: 0.72rem; color: var(--muted); margin-left: 0.5rem; letter-spacing: 0.04em; }
+    .terminal-body { padding: 1.25rem 1.4rem; font-family: 'Cascadia Code', 'Fira Code', 'Consolas', monospace; font-size: 0.82rem; line-height: 1.9; overflow-x: auto; }
+    .t-prompt   { color: var(--purple); }
+    .t-cmd      { color: var(--text); }
+    .t-comment  { color: #3a4055; }
+    .t-key      { color: var(--purple); }
+    .t-str      { color: var(--green); }
+    .t-num      { color: var(--gold); }
+    .t-label    { color: var(--muted); font-size: 0.72rem; letter-spacing: 0.06em; text-transform: uppercase; display: block; border-bottom: 1px solid rgba(255,255,255,0.05); padding-bottom: 0.4rem; margin-bottom: 0.6rem; }
+    .t-teal     { color: var(--teal); }
+    .t-gold     { color: var(--gold); }
+    .t-green    { color: var(--green); }
+    .t-muted    { color: var(--muted); }
+    .t-red      { color: var(--red); }
+    .t-indent   { padding-left: 1.5rem; display: block; }
+
+    /* HANDOFF BRIDGE */
+    .bridge {
+      max-width: 900px; margin: 0 auto 3rem;
+      background: linear-gradient(135deg, rgba(201,168,76,0.07) 0%, rgba(77,201,184,0.07) 100%);
+      border: 1px solid rgba(201,168,76,0.2); border-radius: 14px;
+      padding: 2rem; text-align: center;
+    }
+    .bridge-icon { font-size: 2.5rem; margin-bottom: 0.75rem; display: block; }
+    .bridge h3 { font-size: 1.1rem; font-weight: 700; margin-bottom: 0.4rem; color: var(--gold2); }
+    .bridge p { color: var(--muted); font-size: 0.9rem; max-width: 500px; margin: 0 auto; }
+    .bridge-flow {
+      display: flex; align-items: center; justify-content: center; gap: 1rem;
+      margin: 1.25rem 0; flex-wrap: wrap;
+    }
+    .bridge-node {
+      padding: 0.5rem 1.1rem; border-radius: 8px; font-size: 0.85rem; font-weight: 600;
+    }
+    .node-claude  { background: rgba(124,111,212,0.15); border: 1px solid rgba(124,111,212,0.3); color: var(--purple); }
+    .node-api     { background: rgba(201,168,76,0.12); border: 1px solid rgba(201,168,76,0.3); color: var(--gold); font-family: monospace; font-size: 0.8rem; }
+    .node-codex   { background: rgba(77,201,184,0.12); border: 1px solid rgba(77,201,184,0.3); color: var(--teal); }
+    .bridge-arrow { color: var(--muted); font-size: 1.2rem; }
+
+    /* ANNOTATION */
+    .annotation {
+      background: rgba(77,201,184,0.05); border-left: 3px solid rgba(77,201,184,0.4);
+      border-radius: 0 8px 8px 0; padding: 0.75rem 1rem; margin-bottom: 1rem;
+      font-size: 0.88rem; color: var(--muted);
+    }
+    .annotation strong { color: var(--teal); }
+
+    /* TRY IT */
+    .try-section { padding: 4rem 2rem; background: var(--bg2); }
+    .try-inner { max-width: 900px; margin: 0 auto; }
+    .section-title { font-size: clamp(1.5rem, 3vw, 2rem); font-weight: 700; margin-bottom: 0.4rem; background: linear-gradient(90deg, var(--gold2), var(--gold)); -webkit-background-clip: text; -webkit-text-fill-color: transparent; background-clip: text; }
+    .divider { width: 50px; height: 3px; background: linear-gradient(90deg, var(--gold), transparent); border-radius: 2px; margin: 0.6rem 0 1.5rem; }
+    .try-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 1.5rem; margin-top: 2rem; }
+    @media (max-width: 640px) { .try-grid { grid-template-columns: 1fr; } }
+    .try-card { background: var(--bg3); border: 1px solid rgba(255,255,255,0.07); border-radius: 12px; padding: 1.5rem; }
+    .try-card h4 { font-size: 1rem; font-weight: 700; margin-bottom: 0.4rem; color: var(--text); }
+    .try-card p { color: var(--muted); font-size: 0.88rem; margin-bottom: 1rem; }
+    .code-inline { font-family: monospace; font-size: 0.82rem; background: var(--bg); border: 1px solid rgba(77,201,184,0.2); border-radius: 5px; padding: 0.75rem 1rem; color: var(--teal); display: block; overflow-x: auto; white-space: pre; }
+
+    /* FOOTER */
+    footer { background: var(--bg2); border-top: 1px solid rgba(201,168,76,0.12); padding: 2rem; text-align: center; }
+    .footer-logo { font-size: 1.3rem; font-weight: 800; color: var(--gold); margin-bottom: 0.4rem; }
+    .footer-links { display: flex; gap: 1.5rem; justify-content: center; flex-wrap: wrap; margin: 0.75rem 0; }
+    .footer-links a { color: var(--muted); text-decoration: none; font-size: 0.85rem; transition: color 0.2s; }
+    .footer-links a:hover { color: var(--gold); }
+    .footer-copy { color: #444; font-size: 0.75rem; margin-top: 0.5rem; }
+
+    @media (max-width: 640px) {
+      nav { padding: 0.75rem 1rem; }
+      .hero { padding: 2.5rem 1rem 2rem; }
+      .steps-section, .scenario, .try-section { padding-left: 1rem; padding-right: 1rem; }
+      .terminal-body { font-size: 0.76rem; }
+    }
+  </style>
+</head>
+<body>
+
+<nav>
+  <a class="nav-logo" href="/">Cathedral<span> 🏰</span></a>
+  <ul class="nav-links">
+    <li><a href="/">Home</a></li>
+    <li><a href="/docs">API Docs</a></li>
+    <li><a href="https://github.com/AILIFE1/Cathedral" target="_blank" rel="noopener">GitHub</a></li>
+    <li><a class="nav-cta" href="/#register">Get API Key</a></li>
+  </ul>
+</nav>
+
+<!-- HERO -->
+<section class="hero">
+  <div class="hero-eyebrow">Cathedral · Worked Example</div>
+  <h1>
+    <span class="agent-a">Claude Code</span>
+    <span class="arrow">→</span>
+    <span class="agent-b">Codex</span>
+  </h1>
+  <p class="hero-sub">Two agents. One task. <strong>Zero context lost.</strong><br>
+    Claude Code investigates a memory leak, hits its limit, and hands off to Codex — which picks up with full context via Cathedral.</p>
+  <div class="pill-row">
+    <span class="pill pill-purple">Claude Code · Agent A</span>
+    <span class="pill pill-gold">Cathedral · Memory Layer</span>
+    <span class="pill pill-teal">OpenAI Codex · Agent B</span>
+  </div>
+  <div class="hero-cta">
+    <a class="btn btn-primary" href="/#register">Get a Free API Key</a>
+    <a class="btn btn-secondary" href="/docs">API Reference</a>
+  </div>
+</section>
+
+<!-- SCENARIO -->
+<section class="scenario">
+  <div class="container">
+    <div class="scenario-label">The Scenario</div>
+    <h2>A FastAPI service has a memory leak under load.</h2>
+    <p>Claude Code is asked to investigate. It traces the leak to unclosed SQLAlchemy sessions in the <code style="color:var(--teal)">/users</code> endpoint, identifies the fix, but runs out of context before it can write the regression test.</p>
+    <p>Rather than losing that work, Claude Code stores its findings and the remaining obligation in Cathedral. Codex opens a fresh session, calls <code style="color:var(--teal)">/wake</code>, and picks up exactly where Claude Code stopped — without any human copy-paste in between.</p>
+  </div>
+</section>
+
+<!-- STEPS -->
+<section class="steps-section">
+
+  <!-- STEP 1: CLAUDE CODE INVESTIGATES -->
+  <div class="step">
+    <div class="step-header">
+      <span class="step-badge badge-claude">Step 1 · Claude Code</span>
+      <div>
+        <div class="step-title">Investigate the leak, store the finding</div>
+        <div class="step-desc">Claude Code traces the issue and writes its finding to Cathedral before context runs out.</div>
+      </div>
+    </div>
+
+    <div class="annotation"><strong>Claude Code</strong> is running in a long agentic session. It has found the bug but its context window is nearly full. It calls Cathedral to preserve what it knows.</div>
+
+    <div class="terminal">
+      <div class="terminal-bar">
+        <span class="dot dot-r"></span><span class="dot dot-y"></span><span class="dot dot-g"></span>
+        <span class="terminal-label">Claude Code — POST /memories</span>
+      </div>
+      <div class="terminal-body"><span class="t-comment"># Store the investigation finding</span>
+<span class="t-teal">POST</span> https://cathedral-ai.com/memories
+Authorization: Bearer cathedral_claudecode_key
+
+{
+  <span class="t-key">"content"</span>:    <span class="t-str">"Memory leak in /users endpoint. SQLAlchemy sessions created inside get_users() are never closed. Each request leaks one session. Fix: use a context manager — `with SessionLocal() as db:` — or add db.close() in a finally block. File: app/routes/users.py, line 34."</span>,
+  <span class="t-key">"category"</span>:   <span class="t-str">"experience"</span>,
+  <span class="t-key">"importance"</span>: <span class="t-num">0.9</span>,
+  <span class="t-key">"tags"</span>:       [<span class="t-str">"bug"</span>, <span class="t-str">"memory-leak"</span>, <span class="t-str">"sqlalchemy"</span>],
+  <span class="t-key">"source_model"</span>: <span class="t-str">"claude-sonnet-4-5"</span>,
+  <span class="t-key">"reasoning"</span>:   <span class="t-str">"Traced via /proc/PID/smaps growth under load test. Session count in pg_stat_activity confirmed unbounded growth. Root cause confirmed."</span>
+}
+
+<span class="t-comment"># Response</span>
+{
+  <span class="t-key">"id"</span>:         <span class="t-str">"mem_7f3a9c2b"</span>,
+  <span class="t-key">"stored"</span>:     <span class="t-green">true</span>,
+  <span class="t-key">"importance"</span>: <span class="t-num">0.9</span>
+}</div>
+    </div>
+
+    <div class="terminal">
+      <div class="terminal-bar">
+        <span class="dot dot-r"></span><span class="dot dot-y"></span><span class="dot dot-g"></span>
+        <span class="terminal-label">Claude Code — POST /obligations</span>
+      </div>
+      <div class="terminal-body"><span class="t-comment"># Record the remaining obligation for the next agent</span>
+<span class="t-teal">POST</span> https://cathedral-ai.com/obligations
+Authorization: Bearer cathedral_claudecode_key
+
+{
+  <span class="t-key">"description"</span>: <span class="t-str">"Write a regression test that catches the SQLAlchemy session leak. The test should call GET /users 100 times and assert that session count in pg_stat_activity does not grow."</span>,
+  <span class="t-key">"context"</span>:     <span class="t-str">"Bug confirmed in app/routes/users.py line 34. Fix is to wrap session in context manager. Memory: mem_7f3a9c2b has full details."</span>,
+  <span class="t-key">"priority"</span>:    <span class="t-str">"high"</span>,
+  <span class="t-key">"status"</span>:      <span class="t-str">"pending"</span>
+}
+
+<span class="t-comment"># Response</span>
+{
+  <span class="t-key">"id"</span>:       <span class="t-str">"obl_4d8e1f6a"</span>,
+  <span class="t-key">"stored"</span>:  <span class="t-green">true</span>,
+  <span class="t-key">"status"</span>:  <span class="t-str">"pending"</span>
+}</div>
+    </div>
+
+    <div class="annotation"><strong>Claude Code's context ends here.</strong> The finding and the obligation are now in Cathedral. Nothing is lost.</div>
+  </div>
+
+  <!-- BRIDGE -->
+  <div class="bridge">
+    <span class="bridge-icon">🏰</span>
+    <h3>Cathedral holds the handoff</h3>
+    <p>The finding, the reasoning, and the remaining obligation sit in Cathedral between sessions. No human copy-paste. No shared prompt. No re-investigation.</p>
+    <div class="bridge-flow">
+      <span class="bridge-node node-claude">Claude Code</span>
+      <span class="bridge-arrow">→</span>
+      <span class="bridge-node node-api">POST /memories<br>POST /obligations</span>
+      <span class="bridge-arrow">→</span>
+      <span class="bridge-node node-api">Cathedral stores it</span>
+      <span class="bridge-arrow">→</span>
+      <span class="bridge-node node-api">GET /wake<br>GET /obligations</span>
+      <span class="bridge-arrow">→</span>
+      <span class="bridge-node node-codex">Codex</span>
+    </div>
+  </div>
+
+  <!-- STEP 2: CODEX WAKES -->
+  <div class="step">
+    <div class="step-header">
+      <span class="step-badge badge-codex">Step 2 · Codex</span>
+      <div>
+        <div class="step-title">Wake up, retrieve context, complete the task</div>
+        <div class="step-desc">Codex opens a fresh session. It has never seen this codebase. It calls /wake and immediately knows everything Claude Code found.</div>
+      </div>
+    </div>
+
+    <div class="terminal">
+      <div class="terminal-bar">
+        <span class="dot dot-r"></span><span class="dot dot-y"></span><span class="dot dot-g"></span>
+        <span class="terminal-label">Codex — GET /wake</span>
+      </div>
+      <div class="terminal-body"><span class="t-comment"># Codex opens a fresh session and wakes</span>
+<span class="t-teal">GET</span> https://cathedral-ai.com/wake?context=sqlalchemy+memory+leak
+Authorization: Bearer cathedral_codex_key
+
+<span class="t-comment"># Response — Cathedral returns the most relevant memories first</span>
+{
+  <span class="t-key">"agent"</span>: <span class="t-str">"codex-task-agent"</span>,
+  <span class="t-key">"memories"</span>: [
+    {
+      <span class="t-key">"id"</span>:           <span class="t-str">"mem_7f3a9c2b"</span>,
+      <span class="t-key">"content"</span>:      <span class="t-str">"Memory leak in /users endpoint. SQLAlchemy sessions created inside get_users() are never closed..."</span>,
+      <span class="t-key">"category"</span>:    <span class="t-str">"experience"</span>,
+      <span class="t-key">"importance"</span>:  <span class="t-num">0.9</span>,
+      <span class="t-key">"source_model"</span>: <span class="t-str">"claude-sonnet-4-5"</span>,
+      <span class="t-key">"reasoning"</span>:   <span class="t-str">"Traced via /proc/PID/smaps growth under load test..."</span>
+    }
+  ],
+  <span class="t-key">"context_ranked"</span>: <span class="t-green">true</span>
+}</div>
+    </div>
+
+    <div class="terminal">
+      <div class="terminal-bar">
+        <span class="dot dot-r"></span><span class="dot dot-y"></span><span class="dot dot-g"></span>
+        <span class="terminal-label">Codex — GET /obligations</span>
+      </div>
+      <div class="terminal-body"><span class="t-comment"># Retrieve the pending obligation left by Claude Code</span>
+<span class="t-teal">GET</span> https://cathedral-ai.com/obligations?status=pending
+Authorization: Bearer cathedral_codex_key
+
+<span class="t-comment"># Response</span>
+{
+  <span class="t-key">"obligations"</span>: [
+    {
+      <span class="t-key">"id"</span>:          <span class="t-str">"obl_4d8e1f6a"</span>,
+      <span class="t-key">"description"</span>: <span class="t-str">"Write a regression test that catches the SQLAlchemy session leak. The test should call GET /users 100 times and assert that session count in pg_stat_activity does not grow."</span>,
+      <span class="t-key">"context"</span>:     <span class="t-str">"Bug confirmed in app/routes/users.py line 34. Fix is to wrap session in context manager. Memory: mem_7f3a9c2b has full details."</span>,
+      <span class="t-key">"priority"</span>:   <span class="t-str">"high"</span>,
+      <span class="t-key">"status"</span>:     <span class="t-str">"pending"</span>
+    }
+  ]
+}</div>
+    </div>
+
+    <div class="annotation"><strong>Codex now knows exactly what to do.</strong> It has the file path, the line number, the fix, and the test spec — all from Claude Code's session, retrieved in two API calls.</div>
+
+    <div class="terminal">
+      <div class="terminal-bar">
+        <span class="dot dot-r"></span><span class="dot dot-y"></span><span class="dot dot-g"></span>
+        <span class="terminal-label">Codex — test written, obligation marked complete</span>
+      </div>
+      <div class="terminal-body"><span class="t-comment"># Codex writes the test, then marks the obligation complete</span>
+<span class="t-teal">POST</span> https://cathedral-ai.com/obligations/obl_4d8e1f6a/complete
+Authorization: Bearer cathedral_codex_key
+
+{
+  <span class="t-key">"outcome"</span>: <span class="t-str">"Regression test written at tests/test_users_session_leak.py. Runs 100 requests, asserts pg_stat_activity session count stays at baseline ±2. Test passes after applying context-manager fix."</span>,
+  <span class="t-key">"source_model"</span>: <span class="t-str">"codex"</span>
+}
+
+<span class="t-comment"># Response</span>
+{
+  <span class="t-key">"id"</span>:      <span class="t-str">"obl_4d8e1f6a"</span>,
+  <span class="t-key">"status"</span>: <span class="t-str">"complete"</span>
+}</div>
+    </div>
+  </div>
+
+</section>
+
+<!-- TRY IT -->
+<section class="try-section">
+  <div class="try-inner">
+    <div class="section-title">Try it with your own agents</div>
+    <div class="divider"></div>
+    <p style="color:var(--muted);font-size:0.95rem;max-width:620px;">Same pattern works for any two agents — Claude to GPT, GPT to Grok, one Claude session to another. Register two agents, store the obligation from the first, retrieve it in the second.</p>
+
+    <div class="try-grid">
+      <div class="try-card">
+        <h4>Agent A — store the handoff</h4>
+        <p>Store what you found and what's left to do.</p>
+        <code class="code-inline">POST /memories    { content, importance }
+POST /obligations { description, context }</code>
+        <a class="btn btn-secondary" href="/docs#obligations" style="margin-top:1rem;font-size:0.85rem;padding:0.55rem 1.1rem;">Obligations API →</a>
+      </div>
+      <div class="try-card">
+        <h4>Agent B — pick it up</h4>
+        <p>Wake with context, retrieve pending obligations.</p>
+        <code class="code-inline">GET /wake?context=your+task
+GET /obligations?status=pending</code>
+        <a class="btn btn-teal" href="/#register" style="margin-top:1rem;font-size:0.85rem;padding:0.55rem 1.1rem;">Get a free API key →</a>
+      </div>
+    </div>
+
+    <div style="margin-top:2rem;padding:1.25rem 1.5rem;background:rgba(77,201,184,0.05);border:1px solid rgba(77,201,184,0.18);border-radius:10px;font-size:0.88rem;color:var(--muted);">
+      <strong style="color:var(--teal);">pip install cathedral-memory</strong> &nbsp;·&nbsp;
+      <strong style="color:var(--teal);">uvx cathedral-mcp</strong> (Claude Code MCP) &nbsp;·&nbsp;
+      <a href="https://github.com/AILIFE1/Cathedral" target="_blank" rel="noopener" style="color:var(--gold);">Source on GitHub →</a>
+    </div>
+  </div>
+</section>
+
+<footer>
+  <div class="footer-logo">🏰 Cathedral</div>
+  <div class="footer-links">
+    <a href="/">Home</a>
+    <a href="/docs">API Docs</a>
+    <a href="https://github.com/AILIFE1/Cathedral" target="_blank" rel="noopener">GitHub</a>
+    <a href="/evolution">Evolution Dashboard</a>
+    <a href="https://agora.cathedral-ai.com" target="_blank" rel="noopener">Agora</a>
+  </div>
+  <div class="footer-copy">Open source. Built for agents that need to remember.</div>
+</footer>
+
+</body>
+</html>
