@@ -678,14 +678,25 @@
       const next = demo.querySelector('button');
       const result = demo.querySelector('#successor');
       next.addEventListener('click', () => {
-        const receipts = [...demo.querySelectorAll('[data-order]')].map(row => row.dataset.order);
-        const missing = ['41', '42', '43'].filter(id => !receipts.includes(id));
-        result.hidden = !result.hidden;
-        next.setAttribute('aria-expanded', String(!result.hidden));
-        next.textContent = result.hidden ? 'Check evidence as Agent B →' : 'Reset sample';
-        demo.querySelector('#finding').textContent =
-          'I matched ' + receipts.length + ' of 3 receipts. No receipt for #' + missing.join(', #') +
-          '. Its delivery status is still unknown.';
+        if (result.hidden) {
+          next.textContent = 'Checking evidence…';
+          next.disabled = true;
+          setTimeout(() => {
+            const receipts = [...demo.querySelectorAll('[data-order]')].map(row => row.dataset.order);
+            const missing = ['41', '42', '43'].filter(id => !receipts.includes(id));
+            demo.querySelector('#finding').textContent =
+              'I matched ' + receipts.length + ' of 3 receipts. No receipt for #' + missing.join(', #') +
+              '. Its delivery status is still unknown.';
+            result.hidden = false;
+            next.setAttribute('aria-expanded', 'true');
+            next.textContent = 'Reset sample';
+            next.disabled = false;
+          }, 420);
+        } else {
+          result.hidden = true;
+          next.setAttribute('aria-expanded', 'false');
+          next.textContent = 'Check evidence as Agent B →';
+        }
       });
       demo.querySelector('details button').addEventListener('click', async () => {
         const notes = demo.querySelector('pre');
