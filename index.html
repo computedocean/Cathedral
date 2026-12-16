@@ -608,6 +608,8 @@
     #handoff pre { white-space: pre-wrap; overflow-wrap: anywhere; font: .88rem/1.55 monospace; }
     #handoff .api-trace { font-size: .8rem; color: var(--muted); font-family: 'Cascadia Code', 'Fira Code', monospace; margin: -.3rem 0 .85rem; padding: .35rem .6rem; border-left: 2px solid rgba(77,201,184,0.3); }
     #handoff .api-trace code { color: var(--teal); background: none; }
+    #handoff .tip { display: inline-block; width: 1.1em; height: 1.1em; line-height: 1.1em; text-align: center; border-radius: 50%; border: 1px solid rgba(232,201,106,0.4); color: var(--gold); font-size: .72rem; font-weight: 700; cursor: default; position: relative; vertical-align: middle; margin-left: .3rem; }
+    #handoff .tip:hover::after { content: attr(data-tip); position: absolute; bottom: calc(100% + 6px); left: 50%; transform: translateX(-50%); background: var(--bg3); border: 1px solid #34344e; border-radius: 8px; padding: .5rem .75rem; font-size: .8rem; font-weight: 400; color: var(--text); white-space: nowrap; max-width: 280px; white-space: normal; width: max-content; max-width: 260px; z-index: 10; pointer-events: none; }
   </style>
 </head>
 <body>
@@ -655,7 +657,7 @@
       <h2>Agent B · Fresh session</h2>
       <p id="finding" role="status"></p>
       <p><strong>Safe next step</strong> · Draft the report and flag the missing receipt.</p>
-      <p><strong class="hold">Awaiting operator approval</strong> · Send the report to the customer.</p>
+      <p><strong class="hold">Awaiting operator approval</strong><span class="tip" data-tip="The operator is whoever holds the API key — the human or system that controls what agents are allowed to act on.">?</span> · Send the report to the customer.</p>
     </div>
     <button class="btn btn-teal" type="button" aria-controls="successor" aria-expanded="false">Check evidence as Agent B →</button>
     <details>
