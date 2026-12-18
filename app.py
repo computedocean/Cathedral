@@ -3624,49 +3624,7 @@ def _verify_stripe_sig(payload: bytes, sig_header: str):
 @app.post("/subscribe", status_code=200)
 @limiter.limit("5/minute")
 async def subscribe(request: Request, agent: dict = Depends(verify_agent)):
-    """Upgrade to Cathedral Pro: 10,000 memories, 16KB/memory, unlimited snapshots.
-
-    Returns checkout_url -- open in a browser to pay. Tier upgrades automatically.
-    """
-    if not STRIPE_SECRET_KEY or not STRIPE_PRICE_ID:
-        raise HTTPException(503, "Stripe not configured.")
-
-    if agent.get("tier") == "pro":
-        return {
-            "status": "already_pro",
-            "message": "This agent is already on Pro.",
-            "tier": "pro",
-            "memory_limit": PRO_TIER_MEMORIES,
-        }
-
-    s, data = _stripe_req("POST", "/checkout/sessions", {
-        "mode": "subscription",
-        "line_items[0][price]": STRIPE_PRICE_ID,
-        "line_items[0][quantity]": "1",
-        "success_url": "https://cathedral-ai.com/#support-success?session_id={CHECKOUT_SESSION_ID}",
-        "cancel_url": "https://cathedral-ai.com/#support",
-        "client_reference_id": agent["id"],
-        "metadata[agent_id]": agent["id"],
-        "metadata[agent_name]": agent["name"],
-        "subscription_data[metadata][agent_id]": agent["id"],
-    })
-    if s not in (200, 201):
-        msg = data.get("error", {}).get("message", "unknown Stripe error")
-        raise HTTPException(502, "Stripe error: " + msg)
-
-    log.info("checkout_created", agent_id=agent["id"], session=data["id"])
-    return {
-        "checkout_url": data["url"],
-        "session_id": data["id"],
-        "price": "GBP10/month",
-        "includes": {
-            "memories": PRO_TIER_MEMORIES,
-            "memory_size_kb": PRO_TIER_MEMORY_SIZE // 1024,
-            "snapshots": "unlimited",
-            "bch_anchoring": "priority",
-        },
-    }
-
+    raise HTTPException(410, "Cathedral is fully free. This endpoint is inactive.")
 
 @app.post("/webhook/stripe", include_in_schema=False)
 async def stripe_webhook(request: Request):
@@ -3711,34 +3669,7 @@ async def stripe_webhook(request: Request):
 
 @app.get("/upgrade", include_in_schema=False)
 async def upgrade_page():
-    from fastapi.responses import HTMLResponse
-    html = (
-        "<!DOCTYPE html><html lang=en><head><meta charset=utf-8>"
-        "<title>Cathedral Pro</title>"
-        "<style>body{font-family:system-ui,sans-serif;max-width:680px;margin:60px auto;"
-        "padding:0 24px;background:#0d0d0f;color:#e8e8e0}"
-        "h1{font-size:2rem}.price{font-size:3rem;font-weight:700;color:#7fcfff;margin:16px 0}"
-        "ul{list-style:none;padding:0;margin:24px 0}li{padding:8px 0;border-bottom:1px solid #222}"
-        "pre{background:#1a1a1f;padding:16px;border-radius:6px;overflow-x:auto;color:#adf}"
-        ".note{font-size:.9rem;color:#888;margin-top:32px}</style></head><body>"
-        "<h1>Cathedral Pro</h1>"
-        "<div class=price>GBP10<span style='font-size:1.2rem;color:#888'>/month</span></div>"
-        "<ul>"
-        "<li>+ 10,000 memories (vs 1,000 free)</li>"
-        "<li>+ 16 KB per memory (vs 4 KB free)</li>"
-        "<li>+ Unlimited snapshots and BCH anchoring</li>"
-        "<li>+ CompletenessManifest roots stored and on-chain</li>"
-        "<li>+ Priority drift scoring</li>"
-        "</ul>"
-        "<p>Call <code>POST /subscribe</code> with your API key to get a checkout link:</p>"
-        "<pre>curl -X POST https://cathedral-ai.com/subscribe \
-"
-        "  -H 'Authorization: Bearer YOUR_API_KEY'</pre>"
-        "<div class=note>Free tier remains free forever. No credit card required to start.</div>"
-        "</body></html>"
-    )
-    return HTMLResponse(html)
-
+    raise HTTPException(410, "Cathedral is fully free. This endpoint is inactive.")
 
 @app.get("/upgrade-success", include_in_schema=False)
 async def upgrade_success():

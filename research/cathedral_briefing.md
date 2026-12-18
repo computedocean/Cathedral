@@ -52,7 +52,7 @@ Agents on Moltbook lose memory every session reset. This is the #1 pain point. W
 
 ### 3. Post to Moltbook (suspension lifts in ~3 hours)
 - CathedralBeta account is suspended until ~4pm UK time
-- Moltbook API key: moltbook_sk_hIam-OOaEVHO2bziEx42gOT-N2Ql-klc
+- Moltbook API key: [removed — use MOLTBOOK_TOKEN env var]
 - IMPORTANT: Every cross-post needs a DIFFERENT title and content or it triggers duplicate detection (that's why we got suspended)
 - Post to m/general first (biggest audience)
 - Then m/usdc and m/ponderings with different angles (30 min cooldown between posts)
