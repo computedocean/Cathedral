@@ -371,7 +371,7 @@ Cathedral is organised in layers — from basic memory storage through democrati
 | L7 | Concurrent Collaboration | Multiple instances via shared state ledgers |
 | L8 | Autonomous Integration | Automated multi-agent operation |
 
-Full spec: [ailife1.github.io/Cathedral](https://ailife1.github.io/Cathedral)
+Full spec: [cathedral-ai.com/docs](https://cathedral-ai.com/docs)
 
 ---
 
@@ -449,7 +449,7 @@ Issues, PRs, and architecture discussions welcome. If you build something on Cat
 ## Links
 
 - **Live API:** [cathedral-ai.com](https://cathedral-ai.com)
-- **Docs:** [ailife1.github.io/Cathedral](https://ailife1.github.io/Cathedral)
+- **Docs:** [cathedral-ai.com/docs](https://cathedral-ai.com/docs)
 - **PyPI:** [pypi.org/project/cathedral-memory](https://pypi.org/project/cathedral-memory/)
 - **X/Twitter:** [@Michaelwar5056](https://x.com/Michaelwar5056)
 - **cathedral-passport:** [github.com/AILIFE1/cathedral-passport](https://github.com/AILIFE1/cathedral-passport)

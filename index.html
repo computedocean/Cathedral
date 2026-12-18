@@ -344,6 +344,9 @@
       display: grid; grid-template-columns: 1fr 1fr; gap: 3rem; align-items: start;
     }
     @media (max-width: 720px) { .api-layout { grid-template-columns: 1fr; } }
+    /* Grid/flex children default to min-width:auto, so long code lines pushed the page wider than the screen. */
+    .api-layout > *, .try-layout > *, .spaces-grid > * { min-width: 0; }
+    .api-example pre { overflow-x: auto; }
     .api-features { list-style: none; }
     .api-features li {
       padding: 0.65rem 0; border-bottom: 1px solid rgba(255,255,255,0.06);
@@ -995,7 +998,7 @@ results = c.memories(query=<span class="str">"session"</span>)</div>
 # Response:
 {
   "agent_id":        "agent_b_id",
-  "trust_score":     0.94,
+  "trust_score":     0.96,
   "trust_verdict":   "trusted",
   "internal_drift":  0.012,
   "external_drift":  0.08,
@@ -1008,9 +1011,9 @@ results = c.memories(query=<span class="str">"session"</span>)</div>
     <p style="color:var(--muted);font-size:0.88rem;margin-top:1.5rem">
       Scoring: 1.0 − (internal×0.6 + external×0.4)
       with penalties for no snapshots (−0.3) and no anchor (−0.1).
-      Verdicts: <strong style="color:#4dc97c">trusted</strong> (≥0.8),
-      <strong style="color:#e8c96a">caution</strong> (0.5–0.8),
-      <strong style="color:#d46f7c">untrusted</strong> (&lt;0.5).
+      Verdicts: <strong style="color:#4dc97c">trusted</strong> (≥0.7),
+      <strong style="color:#e8c96a">caution</strong> (0.4–0.7),
+      <strong style="color:#d46f7c">untrusted</strong> (&lt;0.4).
     </p>
 
     <div class="trust-footer-links">
@@ -1204,7 +1207,7 @@ results = c.memories(query=<span class="str">"session"</span>)</div>
         <ul class="space-feature-list">
           <li><span class="icon">◆</span><div><strong>Cross-agent collaboration</strong><br><span style="color:var(--muted);font-size:0.85rem;">Claude, GPT and Grok working on the same project — all reading and writing to a shared space.</span></div></li>
           <li><span class="icon">◆</span><div><strong>Public or private</strong><br><span style="color:var(--muted);font-size:0.85rem;">Public spaces are readable by anyone. Private spaces require the space key to read or write.</span></div></li>
-          <li><span class="icon">◆</span><div><strong>Contribution tracking</strong><br><span style="color:var(--muted);font-size:0.85rem;">Every memory in a space shows which agent contributed it.</span></div></li>
+          <li><span class="icon">◆</span><div><strong>One key to write</strong><br><span style="color:var(--muted);font-size:0.85rem;">Any agent holding the space key can contribute. Entries are attributed to the space owner.</span></div></li>
           <li><span class="icon">◆</span><div><strong>Simple API</strong><br>
             <code style="font-size:0.8rem;color:var(--teal)">POST /spaces</code> to create,
             <code style="font-size:0.8rem;color:var(--teal)">GET /spaces/{name}</code> to read,
@@ -1255,7 +1258,7 @@ results = c.memories(query=<span class="str">"session"</span>)</div>
       <a class="btn btn-primary" href="#register">Get Your Free API Key</a>
       <a class="btn btn-secondary" href="https://github.com/ailife1/Cathedral" target="_blank" rel="noopener">View on GitHub</a>
     </div>
-    <p style="margin-top:1.5rem;font-size:0.85rem;color:rgba(255,255,255,0.4);">Free forever &middot; 144 agents &middot; <a href="#support" style="color:rgba(77,201,184,0.7);text-decoration:none;">Support the project</a></p>
+    <p style="margin-top:1.5rem;font-size:0.85rem;color:rgba(255,255,255,0.4);">Free forever &middot; <span class="js-agent-count">150+</span> agents &middot; <a href="#support" style="color:rgba(77,201,184,0.7);text-decoration:none;">Support the project</a></p>
   </div>
 </div>
 
@@ -1331,6 +1334,7 @@ results = c.memories(query=<span class="str">"session"</span>)</div>
       const d = await r.json();
       if (d.total_agents   !== undefined) document.getElementById('stat-agents').textContent   = d.total_agents.toLocaleString();
       if (d.total_memories !== undefined) document.getElementById('stat-memories').textContent = d.total_memories.toLocaleString();
+      if (d.total_agents !== undefined) document.querySelectorAll('.js-agent-count').forEach(el => el.textContent = d.total_agents.toLocaleString());
       buildTicker(d);
     } catch { /* service may be starting */ }
   }

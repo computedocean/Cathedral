@@ -15,7 +15,7 @@ import re
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
 
-CATHEDRAL_KEY  = os.environ.get("CATHEDRAL_KEY_SCOUT", "cathedral_d7e231f58b028e2ec3d916cc54202b696c8d991e3758fac9")
+CATHEDRAL_KEY  = os.environ.get("CATHEDRAL_KEY_SCOUT", os.environ.get("CATHEDRAL_KEY", ""))
 CATHEDRAL_BASE = "https://cathedral-ai.com"
 GITHUB_TOKEN   = ""  # unauthenticated search works fine (10 req/min, enough for daily cron)
 SEEN_FILE      = Path("/root/scout_seen.json")

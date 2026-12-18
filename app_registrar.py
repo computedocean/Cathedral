@@ -424,6 +424,15 @@ async def submit_external_signature(node_id: str, data: ExternalSignatureRequest
         conn.close()
         raise HTTPException(409, "This node has already signed this package")
 
+    # Bind the signature to THIS package. Without this, any message the node ever
+    # signed (certificates are public) could be replayed as a vote here.
+    expected = _witness_message(
+        pkg["package_hash"], pkg["predecessor_agent_id"], node_id, data.trust_score, data.signed_at
+    )
+    if data.witness_message != expected:
+        conn.close()
+        raise HTTPException(422, "witness_message does not match this package")
+
     if not _verify_sig(data.witness_message, data.signature, node["pubkey_hex"]):
         conn.close()
         raise HTTPException(422, "Signature verification failed against registered public key")

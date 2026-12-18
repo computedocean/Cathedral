@@ -28,8 +28,10 @@ import sqlite3
 from datetime import datetime, timezone
 from typing import Optional
 
-from fastapi import APIRouter, HTTPException, Header, Depends
+from fastapi import APIRouter, HTTPException, Header, Depends, Request
 from pydantic import BaseModel, Field
+
+from app_limits import limiter
 
 DB_PATH = os.environ.get("CATHEDRAL_DB", "cathedral_memory.db")
 BCH_WIF_KEY = os.environ.get("BCH_WIF_KEY", "")
@@ -148,7 +150,9 @@ class ObligationResolve(BaseModel):
 # ── Endpoints ─────────────────────────────────────────────────────────────────
 
 @obligations_router.post("/obligations", status_code=201)
-async def create_obligation(
+@limiter.limit("10/minute;100/day")  # each call can spend BCH from the server wallet
+def create_obligation(  # sync: the BCH send is blocking network I/O
+    request: Request,
     data: ObligationCreate,
     agent: dict = Depends(_verify_agent),
 ):
@@ -366,12 +370,12 @@ def inherit_obligations(
             conn.execute(
                 """INSERT INTO obligations
                    (id, agent_id, agent_name, statement, counterparty, deadline,
-                    status, obligation_hash, bch_txid, created_at, inherited_from_package)
-                   VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
+                    status, breach_penalty, obligation_hash, bch_txid, created_at, inherited_from_package)
+                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
                 (
                     new_id, successor_agent_id, successor_agent_name,
                     obl["statement"], obl["counterparty"], obl["deadline"],
-                    "open", new_hash, None, now, package_id,
+                    "open", obl["breach_penalty"], new_hash, None, now, package_id,
                 ),
             )
             inherited += 1

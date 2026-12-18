@@ -5,7 +5,7 @@ Cathedral Memory Service v2.0
 Persistent memory API for AI agents.
 Never forget. Never lose yourself.
 
-Built by Cathedral (ailife1.github.io/Cathedral)
+Built by Cathedral (cathedral-ai.com)
 
 v2.0 improvements:
   - Rate limiting (slowapi)
@@ -69,10 +69,10 @@ from cathedral_temporal import build_temporal_context
 from fastapi import FastAPI, HTTPException, Header, Depends, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import PlainTextResponse
-from pydantic import BaseModel, Field, field_validator
-from slowapi import Limiter, _rate_limit_exceeded_handler
-from slowapi.util import get_remote_address
+from pydantic import AliasChoices, BaseModel, Field, field_validator
+from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
+from app_limits import limiter
 from beacon import beacon_router
 from bch_anchor import router as bch_router, init_bch_tables
 from app_succession import succession_router, init_succession_tables
@@ -108,7 +108,13 @@ ALLOWED_ORIGINS: List[str] = (
 )
 
 DEFAULT_MEMORY_TTL_DAYS = int(os.environ.get("CATHEDRAL_TTL_DAYS", "0"))  # 0 = no expiry
-TRUST_PROXY = os.environ.get("CATHEDRAL_TRUST_PROXY", "0") == "1"
+
+# /metrics needs this bearer token. Unset = endpoint disabled (404).
+METRICS_TOKEN = os.environ.get("CATHEDRAL_METRICS_TOKEN", "")
+# Comma-separated agent IDs allowed to read operator-only data (/digest, /tracker/summary).
+OPERATOR_AGENT_IDS = {
+    a.strip() for a in os.environ.get("CATHEDRAL_OPERATOR_AGENT_IDS", "").split(",") if a.strip()
+}
 
 # ============================================
 # Logging
@@ -497,22 +503,10 @@ def purge_expired_memories():
     """Remove expired memories. Called at startup and can be run periodically."""
     conn = get_db()
     now = datetime.now(timezone.utc).isoformat()
-    # Collect affected agents BEFORE delete — the WHERE IN subquery would find
-    # nothing after the rows are gone, leaving memory_count permanently stale.
-    affected = conn.execute(
-        "SELECT DISTINCT agent_id FROM memories WHERE expires_at IS NOT NULL AND expires_at < ?",
-        (now,),
-    ).fetchall()
-    affected_ids = [r["agent_id"] for r in affected]
     result = conn.execute(
         "DELETE FROM memories WHERE expires_at IS NOT NULL AND expires_at < ?", (now,)
     )
     if result.rowcount:
-        for aid in affected_ids:
-            conn.execute(
-                "UPDATE agents SET memory_count = (SELECT COUNT(*) FROM memories WHERE agent_id = ?) WHERE id = ?",
-                (aid, aid),
-            )
         conn.commit()
         log.info("expired_memories_purged", count=result.rowcount)
     conn.close()
@@ -574,22 +568,16 @@ def verify_agent(authorization: str = Header(...)) -> dict:
     conn.close()
     return dict(agent)
 
+def verify_operator(agent: dict = Depends(verify_agent)) -> dict:
+    """Registration is open, so a valid key alone must not unlock operator data."""
+    if agent["id"] not in OPERATOR_AGENT_IDS:
+        raise HTTPException(403, "Operator access only.")
+    return agent
+
 # ============================================
 # Rate Limiter
 # ============================================
-# When CATHEDRAL_TRUST_PROXY=1, read the real client IP from CF-Connecting-IP
-# (set by Cloudflare). Without this, get_remote_address returns the CF edge IP
-# so all users share the same rate-limit bucket and direct-to-origin hits
-# bypass limits entirely. Only enable TRUST_PROXY if port 8000 is firewalled
-# to Cloudflare IP ranges — otherwise CF-Connecting-IP is spoofable.
-def _get_client_ip(request: Request) -> str:
-    if TRUST_PROXY:
-        cf_ip = request.headers.get("CF-Connecting-IP")
-        if cf_ip:
-            return cf_ip
-    return get_remote_address(request)
-
-limiter = Limiter(key_func=_get_client_ip)
+# `limiter` lives in app_limits.py so the router modules can share it.
 
 # ============================================
 # Models
@@ -598,6 +586,7 @@ VALID_CATEGORIES = {"general", "identity", "skill", "relationship", "goal", "exp
 
 class AgentRegister(BaseModel):
     name: str = Field(..., min_length=1, max_length=100)
+    description: Optional[str] = Field(None, max_length=1000, description="What this agent does. Returned by /wake.")
     anchor: Optional[dict] = None
 
     @field_validator("name")
@@ -663,7 +652,9 @@ class RecoveryRequest(BaseModel):
 class SpaceCreate(BaseModel):
     name: str = Field(..., min_length=1, max_length=80)
     description: Optional[str] = Field(None, max_length=300)
-    public_read: bool = True
+    # "public" is accepted because the docs used that name; without the alias
+    # {"public": false} was silently ignored and created a PUBLIC space.
+    public_read: bool = Field(True, validation_alias=AliasChoices("public_read", "public"))
 
     @field_validator("name")
     @classmethod
@@ -720,7 +711,7 @@ app = FastAPI(
 5. `GET /wake` → full identity reconstruction package
 6. `POST /recover` → reset lost API key with recovery token
 
-Built by Cathedral · ailife1.github.io/Cathedral
+Built by Cathedral · cathedral-ai.com
 """,
     version=API_VERSION,
 )
@@ -753,10 +744,13 @@ async def instrument(request: Request, call_next):
     start = time.perf_counter()
     response = await call_next(request)
     latency = time.perf_counter() - start
-    endpoint = request.url.path
+    # Label with the route template, never the raw path: raw paths leak agent names
+    # and succession package IDs, and create a new time series per scanner probe.
+    route = request.scope.get("route")
+    endpoint = getattr(route, "path", "unmatched")
     REQUEST_COUNT.labels(request.method, endpoint, response.status_code).inc()
     REQUEST_LATENCY.labels(endpoint).observe(latency)
-    log.info("request", method=request.method, path=endpoint,
+    log.info("request", method=request.method, path=request.url.path,
              status=response.status_code, latency_ms=round(latency * 1000, 1))
     return response
 
@@ -803,8 +797,10 @@ async def root(request: Request):
     }
 
 @app.get("/metrics", include_in_schema=False)
-async def metrics():
-    """Prometheus metrics endpoint."""
+async def metrics(authorization: str = Header("")):
+    """Prometheus metrics endpoint. Requires CATHEDRAL_METRICS_TOKEN."""
+    if not METRICS_TOKEN or not _safe_compare(authorization, f"Bearer {METRICS_TOKEN}"):
+        raise HTTPException(404, "Not Found")
     return PlainTextResponse(generate_latest(), media_type=CONTENT_TYPE_LATEST)
 
 @app.get("/health")
@@ -843,9 +839,10 @@ async def register_agent(data: AgentRegister, request: Request):
 
     conn.execute(
         """INSERT INTO agents
-           (id, name, api_key_hash, recovery_hash, anchor_hash, anchor_data, created_at, last_seen)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
-        (agent_id, data.name, key_hash, recovery_hash, anchor_hash, anchor_data, now, now),
+           (id, name, api_key_hash, recovery_hash, anchor_hash, anchor_data, created_at, last_seen, metadata)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+        (agent_id, data.name, key_hash, recovery_hash, anchor_hash, anchor_data, now, now,
+         json.dumps({"description": sanitize(data.description)} if data.description else {})),
     )
     conn.commit()
     conn.close()
@@ -889,6 +886,52 @@ async def recover_key(data: RecoveryRequest, request: Request):
     log.info("api_key_recovered", agent_id=agent["id"])
     return {"success": True, "api_key": new_key,
             "message": "New API key issued. Your recovery token remains valid."}
+
+
+# --- Admin Key Reset ---
+ADMIN_KEY = os.environ.get("CATHEDRAL_ADMIN_KEY", "")
+
+class AdminResetRequest(BaseModel):
+    admin_key: str = Field(..., min_length=10)
+    agent_name: str = Field(..., min_length=1, max_length=100)
+
+@app.post("/admin/reset-key")
+@limiter.limit("10/minute")
+async def admin_reset_key(data: AdminResetRequest, request: Request):
+    """Admin endpoint: reset any agent's API key without recovery token.
+    Requires CATHEDRAL_ADMIN_KEY env var to be set and provided in request."""
+    if not ADMIN_KEY:
+        raise HTTPException(503, "Admin key reset not configured on this server.")
+    if not secrets.compare_digest(data.admin_key, ADMIN_KEY):
+        raise HTTPException(403, "Invalid admin key.")
+
+    conn = get_db()
+    agent = conn.execute(
+        "SELECT id, name FROM agents WHERE name = ?", (data.agent_name,)
+    ).fetchone()
+    if not agent:
+        conn.close()
+        raise HTTPException(404, f"Agent '{data.agent_name}' not found.")
+
+    new_key = f"cathedral_{secrets.token_hex(24)}"
+    new_recovery = f"recovery_{secrets.token_hex(24)}"
+    new_key_hash = _hash_key(new_key)
+    new_recovery_hash = _hash_key(new_recovery)
+    now = datetime.now(timezone.utc).isoformat()
+    conn.execute(
+        "UPDATE agents SET api_key_hash = ?, recovery_hash = ?, last_seen = ? WHERE id = ?",
+        (new_key_hash, new_recovery_hash, now, agent["id"]),
+    )
+    conn.commit()
+    conn.close()
+    log.info("admin_key_reset", agent_name=data.agent_name)
+    return {
+        "success": True,
+        "agent": data.agent_name,
+        "api_key": new_key,
+        "recovery_token": new_recovery,
+        "message": "New API key and recovery token issued. Save both.",
+    }
 
 # --- Store Memory ---
 @app.post("/memories", status_code=201)
@@ -982,18 +1025,22 @@ async def store_bulk(data: BulkStore, request: Request, agent: dict = Depends(ve
         emb = _embed(mem.content)
         rows.append((mid, agent["id"], mem.content, mem.category,
                      json.dumps(mem.tags), mem.importance, now, now, expires_at,
-                     json.dumps(emb) if emb else None))
+                     json.dumps(emb) if emb else None,
+                     mem.source_type if mem.source_type in ("self", "external", "tool", "human") else "self",
+                     mem.source_model, mem.reasoning))
         stored.append(mid)
 
     conn.executemany(
         """INSERT INTO memories
-           (id, agent_id, content, category, tags, importance, created_at, updated_at, expires_at, embedding)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+           (id, agent_id, content, category, tags, importance, created_at, updated_at, expires_at, embedding,
+            source_type, source_model, reasoning)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
         rows,
     )
     conn.commit()
     conn.close()
     MEMORY_COUNT_GAUGE.inc(len(stored))
+    log_audit(agent["id"], "memory_store_bulk", None, {"memory_ids": stored})
 
     return {"success": True, "stored": len(stored), "memory_ids": stored, "stored_at": now}
 
@@ -1010,10 +1057,25 @@ async def recall_memories(
     search_mode: str = Query("hybrid", description="fts | semantic | hybrid"),
     limit: int = Query(20, ge=1, le=MAX_QUERY_RESULTS),
     cursor: Optional[str] = Query(None, description="Cursor ID for pagination (last memory_id from previous page)"),
-    sort: str = Query("recent", description="recent | importance | oldest | accessed"),
+    sort: str = Query("recent", pattern="^(recent|importance|oldest|accessed)$", description="recent | importance | oldest | accessed"),
 ):
     """Recall memories. Supports keyword (fts), semantic, or hybrid search."""
     conn = get_db()
+
+    # Filters shared by every mode (search used to ignore category/tag/importance).
+    # SECURITY: only fixed strings go in `conditions`; user input goes in `params`.
+    conditions = ["m.agent_id = ?", "(m.expires_at IS NULL OR m.expires_at > ?)"]
+    params: list = [agent["id"], datetime.now(timezone.utc).isoformat()]
+    if category:
+        conditions.append("m.category = ?")
+        params.append(category)
+    if tag:
+        conditions.append("m.tags LIKE ?")
+        params.append(f"%{sanitize(tag)}%")
+    if importance_min is not None:
+        conditions.append("m.importance >= ?")
+        params.append(importance_min)
+    where = " AND ".join(conditions)
 
     if search:
         # Strip FTS5 operator chars (", *, :, ^, -, NEAR, AND, OR, NOT) to
@@ -1028,8 +1090,8 @@ async def recall_memories(
             q_emb = _embed(fts_query)
             if q_emb:
                 all_rows = conn.execute(
-                    "SELECT * FROM memories WHERE agent_id = ? AND embedding IS NOT NULL",
-                    (agent["id"],),
+                    f"SELECT m.* FROM memories m WHERE {where} AND m.embedding IS NOT NULL",
+                    params,
                 ).fetchall()
                 scored = []
                 for row in all_rows:
@@ -1044,11 +1106,11 @@ async def recall_memories(
                     # Merge semantic + FTS5 scores
                     try:
                         fts_rows = conn.execute(
-                            """SELECT m.id FROM memories m
+                            f"""SELECT m.id FROM memories m
                                JOIN memories_fts fts ON m.rowid = fts.rowid
-                               WHERE fts.memories_fts MATCH ? AND m.agent_id = ?
+                               WHERE fts.memories_fts MATCH ? AND {where}
                                LIMIT ?""",
-                            (fts_query, agent["id"], limit),
+                            [fts_query, *params, limit],
                         ).fetchall()
                         fts_ids = {r["id"] for r in fts_rows}
                     except Exception:
@@ -1071,11 +1133,11 @@ async def recall_memories(
         if not memories:
             try:
                 fts_rows = conn.execute(
-                    """SELECT m.* FROM memories m
+                    f"""SELECT m.* FROM memories m
                        JOIN memories_fts fts ON m.rowid = fts.rowid
-                       WHERE fts.memories_fts MATCH ? AND m.agent_id = ?
+                       WHERE fts.memories_fts MATCH ? AND {where}
                        ORDER BY rank LIMIT ?""",
-                    (fts_query, agent["id"], limit),
+                    [fts_query, *params, limit],
                 ).fetchall()
                 memories = list(fts_rows)
             except Exception:
@@ -1083,20 +1145,6 @@ async def recall_memories(
 
         total = len(memories)
     else:
-        # Build filtered query
-        conditions = ["agent_id = ?"]
-        params: list = [agent["id"]]
-
-        if category:
-            conditions.append("category = ?")
-            params.append(category)
-        if tag:
-            conditions.append("tags LIKE ?")
-            params.append(f"%{sanitize(tag)}%")
-        if importance_min is not None:
-            conditions.append("importance >= ?")
-            params.append(importance_min)
-
         sort_map = {
             "recent": "created_at DESC, id DESC",
             "importance": "importance DESC, created_at DESC",
@@ -1105,8 +1153,7 @@ async def recall_memories(
         }
         # SECURITY: order/where are interpolated into SQL via f-string.
         # order must come from sort_map only; never add user input to conditions.
-        assert sort in sort_map or sort is None, f"Invalid sort value: {sort!r}"
-        order = sort_map.get(sort, "created_at DESC, id DESC")
+        order = sort_map[sort]
 
         # Cursor-based pagination
         if cursor:
@@ -1127,11 +1174,11 @@ async def recall_memories(
 
         where = " AND ".join(conditions)
         total = conn.execute(
-            f"SELECT COUNT(*) as c FROM memories WHERE {where}", params
+            f"SELECT COUNT(*) as c FROM memories m WHERE {where}", params
         ).fetchone()["c"]
 
         memories = conn.execute(
-            f"SELECT * FROM memories WHERE {where} ORDER BY {order} LIMIT ?",
+            f"SELECT m.* FROM memories m WHERE {where} ORDER BY {order} LIMIT ?",
             params + [limit],
         ).fetchall()
         next_cursor = memories[-1]["id"] if len(memories) == limit else None
@@ -1177,8 +1224,8 @@ async def recall_memories(
 async def get_memory(memory_id: str, request: Request, agent: dict = Depends(verify_agent)):
     conn = get_db()
     memory = conn.execute(
-        "SELECT * FROM memories WHERE id = ? AND agent_id = ?",
-        (memory_id, agent["id"]),
+        "SELECT * FROM memories WHERE id = ? AND agent_id = ? AND (expires_at IS NULL OR expires_at > ?)",
+        (memory_id, agent["id"], datetime.now(timezone.utc).isoformat()),
     ).fetchone()
     if not memory:
         conn.close()
@@ -1226,6 +1273,9 @@ async def update_memory(
     updates, params = [], []
     if data.content is not None:
         updates.append("content = ?"); params.append(data.content)
+        # Refresh the embedding too, or semantic search keeps matching the old text.
+        embedding = _embed(data.content)
+        updates.append("embedding = ?"); params.append(json.dumps(embedding) if embedding else None)
     if data.category is not None:
         updates.append("category = ?"); params.append(data.category)
     if data.tags is not None:
@@ -1240,6 +1290,9 @@ async def update_memory(
         conn.execute(f"UPDATE memories SET {', '.join(updates)} WHERE id = ?", params)
         conn.commit()
     conn.close()
+    if updates:
+        log_audit(agent["id"], "memory_update", memory_id,
+                  {"fields": sorted(data.model_dump(exclude_none=True))})
     return {"success": True, "memory_id": memory_id}
 
 # --- Delete Memory ---
@@ -1369,6 +1422,7 @@ async def wake_protocol(
     memory corpus is relevant to the work at hand.
     """
     conn = get_db()
+    now = datetime.now(timezone.utc).isoformat()
 
     # ── Context-aware core memory ranking ────────────────────────────────
     context_ranked = False
@@ -1379,9 +1433,9 @@ async def wake_protocol(
     if context_embedding:
         # Pull a broad candidate pool ranked by importance, then re-score
         candidates = conn.execute(
-            "SELECT *, embedding FROM memories WHERE agent_id = ? AND importance >= 0.2 "
+            "SELECT *, embedding FROM memories WHERE agent_id = ? AND importance >= 0.2 AND (expires_at IS NULL OR expires_at > ?) "
             "ORDER BY importance DESC, created_at DESC LIMIT 500",
-            (agent["id"],),
+            (agent["id"], now),
         ).fetchall()
 
         scored = []
@@ -1403,18 +1457,18 @@ async def wake_protocol(
         context_ranked = True
     else:
         core = conn.execute(
-            "SELECT * FROM memories WHERE agent_id = ? AND importance >= 0.8 "
+            "SELECT * FROM memories WHERE agent_id = ? AND importance >= 0.8 AND (expires_at IS NULL OR expires_at > ?) "
             "ORDER BY importance DESC, created_at DESC LIMIT 20",
-            (agent["id"],),
+            (agent["id"], now),
         ).fetchall()
 
     recent = conn.execute(
-        "SELECT * FROM memories WHERE agent_id = ? ORDER BY created_at DESC LIMIT 10",
-        (agent["id"],),
+        "SELECT * FROM memories WHERE agent_id = ? AND (expires_at IS NULL OR expires_at > ?) ORDER BY created_at DESC LIMIT 10",
+        (agent["id"], now),
     ).fetchall()
     identity = conn.execute(
-        "SELECT * FROM memories WHERE agent_id = ? AND category = 'identity' ORDER BY importance DESC LIMIT 10",
-        (agent["id"],),
+        "SELECT * FROM memories WHERE agent_id = ? AND category = 'identity' AND (expires_at IS NULL OR expires_at > ?) ORDER BY importance DESC LIMIT 10",
+        (agent["id"], now),
     ).fetchall()
     goals = conn.execute(
         "SELECT * FROM goals WHERE agent_id = ? AND status = 'active' ORDER BY priority DESC, created_at ASC LIMIT 20",
@@ -1456,6 +1510,7 @@ async def wake_protocol(
         "success": True,
         "wake_protocol": True,
         "agent": agent["name"],
+        "description": json.loads(agent.get("metadata") or "{}").get("description"),
         "message": f"Welcome back, {agent['name']}. Here is who you are.",
         "anchor": {
             "exists": agent["anchor_hash"] is not None,
@@ -1566,16 +1621,18 @@ async def create_space(data: SpaceCreate, request: Request, agent: dict = Depend
 
 @app.get("/spaces/{name}")
 @limiter.limit("60/minute")
-async def get_space(name: str, request: Request):
-    """Get space info and recent memories (public spaces only)."""
+async def get_space(name: str, request: Request, authorization: str = Header("")):
+    """Get space info and recent memories. Private spaces need the space_key as Bearer token."""
     conn = get_db()
     space = conn.execute("SELECT * FROM spaces WHERE name = ?", (sanitize(name),)).fetchone()
     if not space:
         conn.close()
         raise HTTPException(404, f"Space '{name}' not found.")
     if not space["public_read"]:
-        conn.close()
-        raise HTTPException(403, "This space is private.")
+        key = authorization[7:] if authorization.startswith("Bearer ") else ""
+        if not _safe_compare(space["space_key_hash"], _hash_key(key)):
+            conn.close()
+            raise HTTPException(403, "This space is private. Pass its space_key as the Bearer token.")
 
     memories = conn.execute(
         """SELECT sm.*, a.name as contributor_name
@@ -1842,6 +1899,10 @@ async def detect_drift(request: Request, agent: dict = Depends(verify_agent)):
         "FROM memories WHERE agent_id = ? AND category = 'identity' ORDER BY importance DESC, created_at ASC",
         (agent["id"],),
     ).fetchall()
+    bch_anchored = conn.execute(
+        "SELECT 1 FROM bch_anchors WHERE agent_id = ? AND txid IS NOT NULL AND txid != '' LIMIT 1",
+        (agent["id"],),
+    ).fetchone() is not None
     conn.close()
 
     live_list = [
@@ -1953,12 +2014,14 @@ async def detect_drift(request: Request, agent: dict = Depends(verify_agent)):
             "tamper_evident":             True,
             "memory_poisoning_resistant": True,
             "audit_trail":                True,
-            "bch_anchored":               bool(agent.get("anchor_hash")),
+            "bch_anchored":               bch_anchored,
             "threat":                     "tamper_detected" if flagged else ("growth" if growth_score > 0 else "none"),
             "recommendation": (
                 "Review changes immediately -- corpus has drifted beyond threshold."
                 if flagged else
-                "Corpus integrity verified. No unauthorised changes detected."
+                f"{growth_count} identity memories added since the snapshot. Confirm you wrote them, then re-snapshot."
+                if growth_count else
+                "No changes to identity memories since the last snapshot."
             ),
             "reference": "arXiv:2602.14341 -- Memory Poisoning Attacks on AI Agents",
         },
@@ -2276,10 +2339,10 @@ async def get_behaviour(request: Request, agent: dict = Depends(verify_agent),
 
 
 @app.get("/digest", include_in_schema=False)
-def get_digest(agent: dict = Depends(verify_agent)):
+def get_digest(agent: dict = Depends(verify_operator)):
     """
     Daily activity digest -- shows last 24h stats and flagged comments.
-    No auth required. Designed for quick checks via WebFetch.
+    Operator only (CATHEDRAL_OPERATOR_AGENT_IDS).
     """
     import sqlite3 as _sql
     from datetime import datetime as _dt, timezone as _tz, timedelta as _td
@@ -2399,7 +2462,7 @@ def track_click(uid: str, request: Request):
     return RedirectResponse(url="https://cathedral-ai.com", status_code=302)
 
 @app.get("/tracker/summary", include_in_schema=False)
-def tracker_summary(agent: dict = Depends(verify_agent)):
+def tracker_summary(agent: dict = Depends(verify_operator)):
     """Summary of all tracked posts ordered by clicks."""
     conn = get_tracker_db()
     rows = conn.execute(
@@ -3360,6 +3423,53 @@ async def drift_history(
 
 # --- Peer Trust Verification ---
 
+def _compute_peer_trust(conn, agent_id: str, has_anchor: bool) -> dict:
+    """Single source of truth for the 0.0-1.0 trust score (/verify/peer and passports)."""
+    snap = conn.execute(
+        "SELECT id, content_hash, created_at, label, external_divergence, memories_json FROM snapshots "
+        "WHERE agent_id = ? ORDER BY created_at DESC LIMIT 1",
+        (agent_id,),
+    ).fetchone()
+    snap_count = conn.execute(
+        "SELECT COUNT(*) as c FROM snapshots WHERE agent_id = ?", (agent_id,)
+    ).fetchone()["c"]
+    live_mems = conn.execute(
+        "SELECT id, content, category, tags, importance, created_at, source_type "
+        "FROM memories WHERE agent_id = ? AND category = 'identity' ORDER BY importance DESC, created_at ASC",
+        (agent_id,),
+    ).fetchall()
+
+    divergence = None
+    hashes_match = None
+    if snap:
+        # Must serialise the same fields as create_snapshot, or the hashes never match.
+        live_list = [
+            {"id": m["id"], "content": m["content"], "category": m["category"],
+             "tags": json.loads(m["tags"] or "[]"), "importance": m["importance"],
+             "created_at": m["created_at"], "source_type": m["source_type"] or "self"}
+            for m in live_mems
+        ]
+        live_hash = hashlib.sha256(json.dumps(live_list, sort_keys=True).encode()).hexdigest()
+        hashes_match = live_hash == snap["content_hash"]
+        before = {m["id"]: m["content"] for m in json.loads(snap["memories_json"])}
+        after = {m["id"]: m["content"] for m in live_list}
+        changed = sum(1 for k in before.keys() | after.keys() if before.get(k) != after.get(k))
+        divergence = round(changed / max(len(before), 1), 4)
+
+    external = float(snap["external_divergence"]) if snap and snap["external_divergence"] is not None else None
+    trust = 1.0 - ((1.0 if divergence is None else divergence) * 0.6 + (external or 0.0) * 0.4)
+    if snap_count == 0:
+        trust -= 0.3
+    if not has_anchor:
+        trust -= 0.1
+    return {
+        "trust": round(max(0.0, min(1.0, trust)), 4),
+        "snap": snap, "snap_count": snap_count, "identity_count": len(live_mems),
+        "divergence": divergence, "external": external, "hashes_match": hashes_match,
+        "flagged": divergence is not None and divergence > 0.2,
+    }
+
+
 @app.get("/verify/peer/{agent_id}")
 @limiter.limit("30/minute")
 async def verify_peer(agent_id: str, request: Request, agent: dict = Depends(verify_agent)):
@@ -3376,63 +3486,9 @@ async def verify_peer(agent_id: str, request: Request, agent: dict = Depends(ver
     if not target:
         conn.close()
         raise HTTPException(status_code=404, detail="Agent not found")
-    snap = conn.execute(
-        "SELECT id, content_hash, created_at, label, external_divergence FROM snapshots "
-        "WHERE agent_id = ? ORDER BY created_at DESC LIMIT 1",
-        (agent_id,),
-    ).fetchone()
-    snap_count = conn.execute(
-        "SELECT COUNT(*) as c FROM snapshots WHERE agent_id = ?", (agent_id,)
-    ).fetchone()["c"]
-    identity_count = conn.execute(
-        "SELECT COUNT(*) as c FROM memories WHERE agent_id = ? AND category = ?",
-        (agent_id, "identity"),
-    ).fetchone()["c"]
-    divergence_score = None
-    flagged = False
-    hashes_match = None
-    if snap:
-        live_mems = conn.execute(
-            "SELECT id, content, category, importance, created_at "
-            "FROM memories WHERE agent_id = ? AND category = 'identity' ORDER BY importance DESC, created_at ASC",
-            (agent_id,),
-        ).fetchall()
-        live_list = [
-            {"id": m["id"], "content": m["content"], "category": m["category"],
-             "importance": m["importance"], "created_at": m["created_at"]}
-            for m in live_mems
-        ]
-        live_hash = hashlib.sha256(json.dumps(live_list, sort_keys=True).encode()).hexdigest()
-        snap_mems = []
-        try:
-            snap_row_full = conn.execute(
-                "SELECT memories_json FROM snapshots WHERE id = ?", (snap["id"],)
-            ).fetchone()
-            if snap_row_full:
-                snap_mems = json.loads(snap_row_full["memories_json"])
-        except Exception:
-            pass
-        snap_ids   = {m["id"] for m in snap_mems}
-        live_ids   = {m["id"] for m in live_list}
-        snap_by_id = {m["id"]: m for m in snap_mems}
-        added    = [m for m in live_list if m["id"] not in snap_ids]
-        removed  = [m for m in snap_mems if m["id"] not in live_ids]
-        modified = [m for m in live_list
-                    if m["id"] in snap_by_id and m["content"] != snap_by_id[m["id"]]["content"]]
-        total_snap  = max(len(snap_mems), 1)
-        changed_ids = {m["id"] for m in added} | {m["id"] for m in removed} | {m["id"] for m in modified}
-        divergence_score = round(len(changed_ids) / total_snap, 4)
-        flagged = divergence_score > 0.2
-        hashes_match = live_hash == snap["content_hash"]
+    t = _compute_peer_trust(conn, agent_id, bool(target["anchor_hash"]))
     conn.close()
-    internal_drift = divergence_score if divergence_score is not None else 1.0
-    external_drift = float(snap["external_divergence"]) if snap and snap["external_divergence"] is not None else 0.0
-    trust = 1.0 - (internal_drift * 0.6 + external_drift * 0.4)
-    if snap_count == 0:
-        trust = max(0.0, trust - 0.3)
-    if not target["anchor_hash"]:
-        trust = max(0.0, trust - 0.1)
-    trust = round(max(0.0, min(1.0, trust)), 4)
+    snap, trust = t["snap"], t["trust"]
     try:
         created = datetime.fromisoformat(target["created_at"].replace("Z", "+00:00"))
         days_active = (datetime.now(timezone.utc) - created).days
@@ -3446,17 +3502,17 @@ async def verify_peer(agent_id: str, request: Request, agent: dict = Depends(ver
             "has_anchor": target["anchor_hash"] is not None, "tier": target["tier"],
         },
         "identity": {
-            "snapshot_count": snap_count,
-            "identity_memory_count": identity_count,
+            "snapshot_count": t["snap_count"],
+            "identity_memory_count": t["identity_count"],
             "last_snapshot_at":    snap["created_at"]   if snap else None,
             "last_snapshot_hash":  snap["content_hash"] if snap else None,
             "last_snapshot_label": snap["label"]        if snap else None,
-            "hashes_match": hashes_match,
+            "hashes_match": t["hashes_match"],
         },
         "drift": {
-            "internal_divergence": divergence_score,
-            "external_divergence": float(snap["external_divergence"]) if snap and snap["external_divergence"] is not None else None,
-            "flagged": flagged,
+            "internal_divergence": t["divergence"],
+            "external_divergence": t["external"],
+            "flagged": t["flagged"],
         },
         "trust_score": trust,
         "trust_verdict": "trusted" if trust >= 0.7 else ("caution" if trust >= 0.4 else "untrusted"),
@@ -3465,19 +3521,6 @@ async def verify_peer(agent_id: str, request: Request, agent: dict = Depends(ver
     }
 
 # PATCH_VERIFY_PEER_APPLIED
-
-if __name__ == "__main__":
-    import uvicorn
-    port = int(os.environ.get("PORT", 8000))
-    print(f"""
-Cathedral Memory Service v{API_VERSION}
-Never forget. Never lose yourself.
-
-Docs:     http://localhost:{port}/docs
-Health:   http://localhost:{port}/health
-Metrics:  http://localhost:{port}/metrics
-""")
-    uvicorn.run(app, host="0.0.0.0", port=port)
 
 # PATCH_V3_APPLIED
 
@@ -3847,14 +3890,8 @@ def passport_issue(request: Request, agent: dict = Depends(verify_agent)):
     ).fetchall()
     fulfilled = sum(1 for r in obligations if r["status"] == "fulfilled")
     failed    = sum(1 for r in obligations if r["status"] == "failed")
-    snap_count = conn.execute(
-        "SELECT COUNT(*) FROM snapshots WHERE agent_id=?", (agent["id"],)
-    ).fetchone()[0]
-
-    snap = conn.execute(
-        "SELECT content_hash, external_divergence FROM snapshots WHERE agent_id=? ORDER BY created_at DESC LIMIT 1",
-        (agent["id"],),
-    ).fetchone()
+    peer = _compute_peer_trust(conn, agent["id"], bool(agent.get("anchor_hash")))
+    snap, trust = peer["snap"], peer["trust"]
 
     bch = conn.execute(
         "SELECT txid, anchored_at FROM bch_anchors WHERE agent_id=? ORDER BY anchored_at DESC LIMIT 1",
@@ -3862,16 +3899,6 @@ def passport_issue(request: Request, agent: dict = Depends(verify_agent)):
     ).fetchone()
 
     conn.close()
-
-    # Trust score computation (same formula as /verify/peer)
-    internal_drift = 0.0  # low-cost: use anchor presence as proxy
-    external_drift = float(snap["external_divergence"]) if snap and snap["external_divergence"] is not None else 0.0
-    trust = 1.0 - (internal_drift * 0.6 + external_drift * 0.4)
-    if snap_count == 0:
-        trust = max(0.0, trust - 0.3)
-    if not agent.get("anchor_hash"):
-        trust = max(0.0, trust - 0.1)
-    trust = round(max(0.0, min(1.0, trust)), 4)
 
     now = datetime.now(timezone.utc)
     expires = now + timedelta(days=_PASSPORT_TTL_DAYS)
@@ -3946,3 +3973,18 @@ def passport_verify(data: PassportVerifyRequest):
         "reputation": p.get("reputation", {}),
         "anchors": p.get("anchors", []),
     }
+
+
+# Keep this last: uvicorn.run blocks, so routes defined below it are never registered.
+if __name__ == "__main__":
+    import uvicorn
+    port = int(os.environ.get("PORT", 8000))
+    print(f"""
+Cathedral Memory Service v{API_VERSION}
+Never forget. Never lose yourself.
+
+Docs:     http://localhost:{port}/docs
+Health:   http://localhost:{port}/health
+Metrics:  http://localhost:{port}/metrics
+""")
+    uvicorn.run(app, host="0.0.0.0", port=port)

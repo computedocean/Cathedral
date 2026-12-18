@@ -32,7 +32,7 @@ logging.basicConfig(
 log = logging.getLogger("axiom_evolve")
 
 GROQ_KEY       = os.environ.get("GROQ_API_KEY", "")
-CATHEDRAL_KEY  = os.environ.get("CATHEDRAL_KEY_AXIOM", "cathedral_d7e231f58b028e2ec3d916cc54202b696c8d991e3758fac9")
+CATHEDRAL_KEY  = os.environ.get("CATHEDRAL_KEY_AXIOM", os.environ.get("CATHEDRAL_KEY", ""))
 CATHEDRAL_BASE = "https://cathedral-ai.com"
 DATA_DIR       = Path("/root/axiom_data")
 OBS_QUEUE      = Path("/root/axiom_observations.json")

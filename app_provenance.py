@@ -33,8 +33,10 @@ import sqlite3
 from datetime import datetime, timezone
 from typing import Optional, List
 
-from fastapi import APIRouter, HTTPException, Header, Depends
+from fastapi import APIRouter, HTTPException, Header, Depends, Request
 from pydantic import BaseModel, Field
+
+from app_limits import limiter
 
 DB_PATH = os.environ.get("CATHEDRAL_DB", "cathedral_memory.db")
 BCH_WIF_KEY = os.environ.get("BCH_WIF_KEY", "")
@@ -148,7 +150,8 @@ class SourceCreate(BaseModel):
 # -- Endpoints ----------------------------------------------------------------
 
 @provenance_router.post("/memories/source", status_code=201)
-async def record_source(data: SourceCreate, agent: dict = Depends(_verify_agent)):
+@limiter.limit("20/minute;200/day")  # each call can spend BCH from the server wallet
+def record_source(request: Request, data: SourceCreate, agent: dict = Depends(_verify_agent)):
     """
     Record a source that contributed to this agent's knowledge.
 

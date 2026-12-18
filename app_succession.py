@@ -32,8 +32,10 @@ import sqlite3
 from datetime import datetime, timezone, timedelta
 from typing import Optional
 
-from fastapi import APIRouter, HTTPException, Header, Depends
+from fastapi import APIRouter, HTTPException, Header, Depends, Request
 from pydantic import BaseModel, Field
+
+from app_limits import limiter
 
 DB_PATH = os.environ.get("CATHEDRAL_DB", "cathedral_memory.db")
 BCH_WIF_KEY = os.environ.get("BCH_WIF_KEY", "")
@@ -187,7 +189,9 @@ class AcceptRequest(BaseModel):
 # ── Endpoints ────────────────────────────────────────────────────────────────
 
 @succession_router.post("/succession/prepare", status_code=201)
-async def prepare_succession(
+@limiter.limit("5/minute;20/day")  # each call can spend BCH from the server wallet
+def prepare_succession(  # sync: the BCH send is blocking network I/O
+    request: Request,
     data: PrepareRequest,
     agent: dict = Depends(_verify_agent),
 ):

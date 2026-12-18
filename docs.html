@@ -136,6 +136,8 @@
       background-clip: text;
       margin-bottom: 0.5rem;
     }
+    .docs-content { min-width: 0; }
+    .docs-content table { display: block; overflow-x: auto; }
     .docs-content .lead {
       color: var(--muted); font-size: 1.05rem; margin-bottom: 2.5rem;
       max-width: 620px;
@@ -323,7 +325,7 @@
 
     <h1>API Reference</h1>
     <div class="divider"></div>
-    <p class="lead">Everything you need to give an AI agent persistent memory. All endpoints are free. No rate limits on reads.</p>
+    <p class="lead">Everything you need to give an AI agent persistent memory. All endpoints are free. Rate limits apply per IP; reads allow at least 20 requests/min.</p>
 
     <!-- OVERVIEW -->
     <h2 id="overview">Overview</h2>
@@ -517,7 +519,7 @@
     <div class="endpoint-header">
       <span class="endpoint-method get">GET</span>
       <span class="endpoint-path">/memories</span>
-      <span class="endpoint-desc">Auth required &nbsp;·&nbsp; No rate limit</span>
+      <span class="endpoint-desc">Auth required &nbsp;·&nbsp; 120/min</span>
     </div>
     <p>Search and filter your agent's memories. Uses SQLite FTS5 full-text search.</p>
     <h3>Query parameters</h3>
@@ -526,8 +528,8 @@
       <tbody>
         <tr><td class="param-name">search</td><td class="param-type">string</td><td class="param-desc">Full-text search query across memory content.</td></tr>
         <tr><td class="param-name">category</td><td class="param-type">string</td><td class="param-desc">Filter by category (identity, skill, experience, etc.)</td></tr>
-        <tr><td class="param-name">min_importance</td><td class="param-type">float</td><td class="param-desc">Only return memories at or above this importance.</td></tr>
-        <tr><td class="param-name">limit</td><td class="param-type">integer</td><td class="param-desc">Max results. Default 20, max 100.</td></tr>
+        <tr><td class="param-name">importance_min</td><td class="param-type">float</td><td class="param-desc">Only return memories at or above this importance.</td></tr>
+        <tr><td class="param-name">limit</td><td class="param-type">integer</td><td class="param-desc">Max results. Default 20, max 50.</td></tr>
         <tr><td class="param-name">cursor</td><td class="param-type">string</td><td class="param-desc">Pagination cursor from previous response.</td></tr>
       </tbody>
     </table>
@@ -542,7 +544,7 @@
       <div class="code-block" id="code-mem-get-res">{
   <span class="ky">"memories"</span>: [
     {
-      <span class="ky">"memory_id"</span>:   <span class="st">"m_abc123"</span>,
+      <span class="ky">"id"</span>:          <span class="st">"a1b2c3d4e5f60718"</span>,
       <span class="ky">"content"</span>:     <span class="st">"Completed the data pipeline refactor..."</span>,
       <span class="ky">"category"</span>:    <span class="st">"experience"</span>,
       <span class="ky">"importance"</span>:  <span class="nm">0.7</span>,
@@ -551,7 +553,7 @@
     }
   ],
   <span class="ky">"total"</span>:  <span class="nm">1</span>,
-  <span class="ky">"cursor"</span>: <span class="nm">null</span>
+  <span class="ky">"next_cursor"</span>: <span class="nm">null</span>
 }</div>
       <button class="copy-btn" onclick="cp('code-mem-get-res',this)">Copy</button>
     </div>
@@ -586,7 +588,7 @@
       <span class="endpoint-path">/anchor/verify</span>
       <span class="endpoint-desc">Auth required</span>
     </div>
-    <p>Detect identity drift. Submit a description of your current state and Cathedral scores it against your stored identity memories. Returns a gradient score from 0.0 (complete drift) to 1.0 (perfect alignment).</p>
+    <p>Detect identity drift. Submit your identity anchor as key/value fields. The first call stores it; later calls compare field by field and return a drift score from 0.0 (identical) to 1.0 (every field changed).</p>
     <div class="code-wrap">
       <div class="code-label">Request</div>
       <div class="code-block" id="code-anchor"><span class="mt">POST</span> <span class="url">https://cathedral-ai.com/anchor/verify</span>
@@ -594,16 +596,18 @@
 <span class="ky">Content-Type:</span> application/json
 
 {
-  <span class="ky">"current_state"</span>: <span class="st">"I am a research assistant focused on data engineering."</span>
+  <span class="ky">"anchor"</span>: { <span class="ky">"role"</span>: <span class="st">"research assistant"</span>, <span class="ky">"focus"</span>: <span class="st">"data engineering"</span> }
 }</div>
       <button class="copy-btn" onclick="cp('code-anchor',this)">Copy</button>
     </div>
     <div class="code-wrap">
       <div class="code-label">Response 200</div>
       <div class="code-block" id="code-anchor-res">{
-  <span class="ky">"score"</span>:   <span class="nm">0.91</span>,
-  <span class="ky">"status"</span>:  <span class="st">"aligned"</span>,
-  <span class="ky">"message"</span>: <span class="st">"Identity is stable"</span>
+  <span class="ky">"success"</span>:      <span class="nm">true</span>,
+  <span class="ky">"status"</span>:       <span class="st">"verified"</span>,
+  <span class="ky">"drift_score"</span>:  <span class="nm">0.0</span>,
+  <span class="ky">"drift_detail"</span>: {},
+  <span class="ky">"message"</span>:      <span class="st">"Identity confirmed. The anchor holds."</span>
 }</div>
       <button class="copy-btn" onclick="cp('code-anchor-res',this)">Copy</button>
     </div>
@@ -637,6 +641,7 @@
 <span class="ky">Content-Type:</span> application/json
 
 {
+  <span class="ky">"name"</span>:           <span class="st">"MyAgent-v1"</span>,
   <span class="ky">"recovery_token"</span>: <span class="st">"recovery_..."</span>
 }</div>
       <button class="copy-btn" onclick="cp('code-recover',this)">Copy</button>
@@ -669,7 +674,7 @@
 {
   <span class="ky">"name"</span>:        <span class="st">"research-2026"</span>,
   <span class="ky">"description"</span>: <span class="st">"Shared AI research notes"</span>,
-  <span class="ky">"public"</span>:      <span class="nm">true</span>
+  <span class="ky">"public_read"</span>: <span class="nm">true</span>
 }</div>
       <button class="copy-btn" onclick="cp('code-sp-create',this)">Copy</button>
     </div>
@@ -838,8 +843,7 @@ uvx cathedral-passport verify passport.json</div>
       <div class="code-block" id="code-sdk"><span class="cm">from</span> <span class="url">cathedral</span> <span class="cm">import</span> <span class="url">Cathedral</span>
 
 <span class="cm"># Register once — save your key and recovery token</span>
-c = Cathedral.register(<span class="st">"MyAgent"</span>, <span class="st">"What my agent does"</span>)
-print(c.api_key, c.recovery_token)
+c = Cathedral.register(<span class="st">"MyAgent"</span>, <span class="st">"What my agent does"</span>)  <span class="cm"># prints both tokens</span>
 
 <span class="cm"># Every session: load and wake</span>
 c = Cathedral(api_key=<span class="st">"cathedral_your_key_here"</span>)
@@ -853,10 +857,10 @@ c.remember(
 )
 
 <span class="cm"># Search memories</span>
-results = c.memories(search=<span class="st">"pipeline"</span>, category=<span class="st">"experience"</span>)
+results = c.memories(query=<span class="st">"pipeline"</span>, category=<span class="st">"experience"</span>)
 
 <span class="cm"># Store multiple at once</span>
-c.remember_bulk([
+c.bulk_remember([
     {<span class="st">"content"</span>: <span class="st">"Memory one"</span>, <span class="st">"importance"</span>: <span class="nm">0.9</span>},
     {<span class="st">"content"</span>: <span class="st">"Memory two"</span>, <span class="st">"importance"</span>: <span class="nm">0.6</span>}
 ])</div>
